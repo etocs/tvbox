@@ -212,6 +212,10 @@ public class ModelSettingFragment extends BaseLazyFragment {
                 dialog.show();
             }
         });
+        findViewById(R.id.llContentFilter).setOnClickListener(v ->
+                new androidx.appcompat.app.AlertDialog.Builder(mActivity).setTitle("内容筛选 · 已启用")
+                        .setMessage("根据分类、片名、频道名和播放线路标识剔除成人或擦边条目。同一来源中的其他条目照常显示，不删除源或上游数据。没有明确标识的内容无法保证识别。")
+                        .setPositiveButton("知道了", null).show());
         findViewById(R.id.llRemoteAdmin).setOnClickListener(v ->
                 new androidx.appcompat.app.AlertDialog.Builder(mActivity).setTitle("远程管理")
                         .setItems(new String[]{"Cloudflare 异地管理", "本机 Tunnel 管理页"}, (dialog, which) -> {

@@ -1702,15 +1702,19 @@ public class LivePlayActivity extends BaseActivity {
     }
 
     private String buildCatchupUrl(String url, Epginfo epg) {
-        if (TextUtils.isEmpty(url) || epg == null || epg.startdateTime == null || epg.enddateTime == null) return "";
+        if (TextUtils.isEmpty(url) || epg == null || epg.startdateTime == null || epg.enddateTime == null
+                || com.github.tvbox.osc.util.ContentFilter.blockTitle(epg.title)) return "";
         JsonObject catchupObj = currentCatchup();
+        String resolved;
         if (hasCatchupSource(catchupObj)) {
-            return formatCatchupUrl(url, catchupObj, epg);
+            resolved = formatCatchupUrl(url, catchupObj, epg);
+        } else {
+            if (!url.contains("/PLTV/")) return "";
+            String source = "?playseek=" + formatCatchupTime(epg.startdateTime, "yyyyMMddHHmmss")
+                    + "-" + formatCatchupTime(epg.enddateTime, "yyyyMMddHHmmss");
+            resolved = appendCatchupUrl(url, "/PLTV/,/TVOD/", source);
         }
-        if (!url.contains("/PLTV/")) return "";
-        String source = "?playseek=" + formatCatchupTime(epg.startdateTime, "yyyyMMddHHmmss")
-                + "-" + formatCatchupTime(epg.enddateTime, "yyyyMMddHHmmss");
-        return appendCatchupUrl(url, "/PLTV/,/TVOD/", source);
+        return com.github.tvbox.osc.util.ContentFilter.blockUrl(resolved) ? "" : resolved;
     }
 
     private String formatCatchupUrl(String url, JsonObject catchupObj, Epginfo epg) {
