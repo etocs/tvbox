@@ -12,6 +12,10 @@
 
 ## 使用 Cloudflare 域名管理
 
+**盒子直连方案（1.4）**：TVBox 主动连接已部署的 Cloudflare Worker，网页经 Access 登录。首次设置、功能限制和跨网络验收见 [Worker 部署说明](docs/cloudflare-worker.md)。
+
+**有连接器主机的方案（1.3 兼容）**：
+
 APK 内包含管理页和 API，不包含 `cloudflared`、域名或 Cloudflare 密钥。当前使用独立连接器转发，详见 [部署方式](docs/cloudflare-admin.md)。未部署 Cloudflare 之前不会自动暴露到公网。
 
 ## 构建
