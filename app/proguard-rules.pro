@@ -35,14 +35,14 @@
 # 保留我们使用的四大组件，自定义的Application等等这些类不被混淆
 # 因为这些子类都有可能被外部调用
 -keep public class * extends android.app.Activity
--keep public class * extends android.app.Appliction
+-keep public class * extends android.app.Application.**
 -keep public class * extends android.app.Service
 -keep public class * extends android.content.BroadcastReceiver
 -keep public class * extends android.content.ContentProvider
 -keep public class * extends android.app.backup.BackupAgentHelper
 -keep public class * extends android.preference.Preference
 -keep public class * extends android.view.View
--keep public class com.android.vending.licensing.ILicensingService
+-keep public class com.android.vending.licensing.ILicensingService.**
 
 # 保留support下的所有类及其内部类
 -keep class android.support.** {*;}
@@ -60,6 +60,9 @@
 #-keep public class * extends androidx.**
 
 -keep class org.xmlpull.v1.** {*;}
+
+-dontwarn org.fourthline.cling.**
+-keep class org.fourthline.cling.** { *; }
 
 # 保留R下面的资源
 -keep class **.R$* {*;}
@@ -155,6 +158,24 @@
 -keepclassmembers,allowobfuscation class * {
   @com.google.gson.annotations.SerializedName <fields>;
 }
+# Gson 通过字段名反序列化源站首页分类和影片列表。
+-keepclassmembers class com.github.tvbox.osc.bean.AbsJson {
+  <fields>;
+}
+-keepclassmembers class com.github.tvbox.osc.bean.AbsJson$* {
+  <fields>;
+}
+-keepclassmembers class com.github.tvbox.osc.bean.AbsSortJson {
+  <fields>;
+}
+-keepclassmembers class com.github.tvbox.osc.bean.AbsSortJson$* {
+  <fields>;
+}
+# Gson 按字段名反序列化应用内更新的 update.json（release 混淆曾重命名字段导致解析失败）。
+-keep class com.github.tvbox.osc.update.UpdateInfo {
+  <fields>;
+}
+-keep,allowobfuscation,allowoptimization class * extends com.google.gson.reflect.TypeToken
 #xstream
 -keep class com.thoughtworks.xstream.converters.extended.SubjectConverter { *; }
 -keep class com.thoughtworks.xstream.converters.extended.ThrowableConverter { *; }
@@ -198,4 +219,53 @@
     <methods>;
 }
 
+-keep class com.github.catvod.Proxy { *; }
 -keep class com.github.catvod.crawler.*{*;}
+-keep class com.github.catvod.net.** { *; }
+-keepclassmembers class com.github.tvbox.osc.base.App {
+    public android.app.Activity getCurrentActivity();
+}
+-keep class com.github.tvbox.osc.bean.ProxyRule { *; }
+-keep class com.github.tvbox.osc.util.net.** { *; }
+# 迅雷下载模块
+-keep class com.xunlei.downloadlib.** {*;}
+# quickjs引擎
+#-keep class com.github.tvbox.quickjs.** {*;}
+-keep class com.whl.quickjs.** {*;}
+# 支持影视的ali相关的jar
+-keep class com.google.gson.**{*;}
+# Zxing
+-keep class com.google.zxing.**{*;}
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+# Cronet支持http3
+-keep class com.google.net.cronet.**{*;}
+-keep class org.chromium.net.**{*;}
+
+# Nano
+-keep class fi.iki.elonen.** { *; }
+
+# Python支持
+#-keep public class com.undcover.freedom.pyramid.** { *; }
+#-dontwarn com.undcover.freedom.pyramid.**
+#-keep public class com.chaquo.python.** { *; }
+#-dontwarn com.chaquo.python.**
+
+# ---- Sprint 1~3 新增模块: 持久化模型的混淆规则 ----
+# 下列类通过 Gson(SourceIndex / Finding) 或 Java 序列化(Hawk: CacheTask / ConfigBean)
+# 持久化, 类名与字段名会作为 JSON key 或写进对象流。默认 minify 会重命名它们, 导致:
+  #   1) release 包读 assets/source_index.json 时字段全部落空 —— Github.queries / IndexSite 变空,
+#      自动找源静默失效(parse() 用 fillDefaults() 兜底, 不抛异常, 日志还显示"已加载");
+#   2) 跨版本升级时旧缓存 / 多配置反序列化失败(隐式 serialVersionUID 随类名与字段签名变化)。
+# debug 包 minifyEnabled false, 故只在 release 暴露; 已用 java32Release 的 mapping.txt 核实。
+
+# 内置源索引与找源结果: Gson 模型, 字段名即 JSON key
+-keep class com.github.tvbox.osc.finder.SourceIndex { *; }
+-keep class com.github.tvbox.osc.finder.SourceIndex$* { *; }
+-keep class com.github.tvbox.osc.finder.Finding { *; }
+
+# Hawk 持久化的 Serializable 模型: 类名与字段名必须跨版本稳定
+-keep class com.github.tvbox.osc.bean.CacheTask { *; }
+-keep class com.github.tvbox.osc.bean.ConfigBean { *; }

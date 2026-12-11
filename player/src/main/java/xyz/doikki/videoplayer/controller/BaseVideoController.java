@@ -324,8 +324,8 @@ public abstract class BaseVideoController extends FrameLayout
     };
 
     private int setProgress() {
-        int position = (int) mControlWrapper.getCurrentPosition();
-        int duration = (int) mControlWrapper.getDuration();
+        int position = PlayerUtils.safeTimeMs(mControlWrapper.getCurrentPosition());
+        int duration = PlayerUtils.safeTimeMs(mControlWrapper.getDuration());
         handleSetProgress(duration, position);
         return position;
     }
@@ -616,7 +616,7 @@ public abstract class BaseVideoController extends FrameLayout
                     mOrientationHelper.disable();
                 }
                 if (hasCutout()) {
-                    CutoutUtil.adaptCutoutAboveAndroidP(getContext(), false);
+                    CutoutUtil.adaptCutoutAboveAndroidP(getContext(), true);
                 }
                 break;
             case VideoView.PLAYER_FULL_SCREEN:

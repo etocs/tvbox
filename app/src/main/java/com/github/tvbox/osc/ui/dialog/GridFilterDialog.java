@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -24,7 +25,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.ArrayList;
 
 public class GridFilterDialog extends BaseDialog {
-    private LinearLayout filterRoot;
+    public LinearLayout filterRoot;
 
     public GridFilterDialog(@NonNull @NotNull Context context) {
         super(context);
@@ -32,6 +33,8 @@ public class GridFilterDialog extends BaseDialog {
         setCancelable(true);
         setContentView(R.layout.dialog_grid_filter);
         filterRoot = findViewById(R.id.filterRoot);
+
+        bindOutsideTouchDismiss();
     }
 
     public interface Callback {
@@ -67,9 +70,10 @@ public class GridFilterDialog extends BaseDialog {
 
                 @Override
                 public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
-                    if (sortData.filterSelect.get(key) == null || !sortData.filterSelect.get(key).equals(values.get(position))) {
+                    selectChange = true;
+                    String filterSelect = sortData.filterSelect.get(key);
+                    if (filterSelect == null || !filterSelect.equals(keys.get(position))) {
                         sortData.filterSelect.put(key, keys.get(position));
-                        selectChange = true;
                         if (pre != null) {
                             TextView val = pre.findViewById(R.id.filterValue);
                             val.getPaint().setFakeBoldText(false);
@@ -79,6 +83,12 @@ public class GridFilterDialog extends BaseDialog {
                         val.getPaint().setFakeBoldText(true);
                         val.setTextColor(getContext().getResources().getColor(R.color.color_02F8E1));
                         pre = view;
+                    } else {
+                        sortData.filterSelect.remove(key);
+                        TextView val = pre.findViewById(R.id.filterValue);
+                        val.getPaint().setFakeBoldText(false);
+                        val.setTextColor(getContext().getResources().getColor(R.color.color_FFFFFF));
+                        pre = null;
                     }
                 }
             });
@@ -95,9 +105,62 @@ public class GridFilterDialog extends BaseDialog {
         WindowManager.LayoutParams layoutParams = getWindow().getAttributes();
         layoutParams.gravity = Gravity.BOTTOM;
         layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
-        layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        layoutParams.height = ViewGroup.LayoutParams.MATCH_PARENT;
         layoutParams.dimAmount = 0f;
         getWindow().getDecorView().setPadding(0, 0, 0, 0);
         getWindow().setAttributes(layoutParams);
+//        requestFirstFilterFocus();
     }
+
+    private void bindOutsideTouchDismiss() {
+        View rootView = findViewById(R.id.root);
+        rootView.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (isTouchInsideFilter(event)) {
+                    return false;
+                }
+                if (event.getAction() == MotionEvent.ACTION_UP) {
+                    dismiss();
+                    return true;
+                }
+                return event.getAction() == MotionEvent.ACTION_DOWN
+                        || event.getAction() == MotionEvent.ACTION_MOVE
+                        || event.getAction() == MotionEvent.ACTION_CANCEL;
+            }
+        });
+    }
+
+    private boolean isTouchInsideFilter(MotionEvent event) {
+        return event.getX() >= filterRoot.getLeft()
+                && event.getX() <= filterRoot.getRight()
+                && event.getY() >= filterRoot.getTop()
+                && event.getY() <= filterRoot.getBottom();
+    }
+
+    private void requestFirstFilterFocus() {
+        filterRoot.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                View target = findFocusableChild(filterRoot);
+                if (target != null) {
+                    target.requestFocus();
+                }
+            }
+        }, 100);
+    }
+
+    private View findFocusableChild(View view) {
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = findFocusableChild(group.getChildAt(i));
+                if (child != null) {
+                    return child;
+                }
+            }
+        }
+        return view.isFocusable() ? view : null;
+    }
+
 }

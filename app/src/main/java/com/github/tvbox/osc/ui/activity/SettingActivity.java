@@ -45,11 +45,16 @@ public class SettingActivity extends BaseActivity {
     private String homeSourceKey;
     private String currentApi;
     private int homeRec;
-    private int dnsOpt;
+    private String currentLiveApi;
 
     @Override
     protected int getLayoutResID() {
         return R.layout.activity_setting;
+    }
+
+    @Override
+    protected boolean shouldRefreshAutoSize() {
+        return true;
     }
 
     @Override
@@ -108,8 +113,8 @@ public class SettingActivity extends BaseActivity {
     private void initData() {
         currentApi = Hawk.get(HawkConfig.API_URL, "");
         homeSourceKey = ApiConfig.get().getHomeSourceBean().getKey();
-        homeRec = Hawk.get(HawkConfig.HOME_REC, 0);
-        dnsOpt = Hawk.get(HawkConfig.DOH_URL, 0);
+        homeRec = Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC);
+        currentLiveApi = Hawk.get(HawkConfig.LIVE_API_URL, "");
         List<String> sortList = new ArrayList<>();
         sortList.add("设置其他");
         sortAdapter.setNewData(sortList);
@@ -177,20 +182,24 @@ public class SettingActivity extends BaseActivity {
 
     @Override
     public void onBackPressed() {
-        if ((homeSourceKey != null && !homeSourceKey.equals(Hawk.get(HawkConfig.HOME_API, ""))) ||
-                !currentApi.equals(Hawk.get(HawkConfig.API_URL, "")) ||
-                homeRec != Hawk.get(HawkConfig.HOME_REC, 0) ||
-                dnsOpt != Hawk.get(HawkConfig.DOH_URL, 0)) {
-            AppManager.getInstance().finishAllActivity();
-            if (currentApi.equals(Hawk.get(HawkConfig.API_URL, ""))) {
-                Bundle bundle = new Bundle();
-                bundle.putBoolean("useCache", true);
-                jumpActivity(HomeActivity.class, bundle);
-            } else {
-                jumpActivity(HomeActivity.class);
+        if (currentApi.equals(Hawk.get(HawkConfig.API_URL, ""))) {
+            if (homeRec != Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC)) {
+                jumpActivity(HomeActivity.class, createBundle());
+            }else if(!currentLiveApi.equals(Hawk.get(HawkConfig.LIVE_API_URL, ""))){
+                jumpActivity(HomeActivity.class, createBundle());
             }
         } else {
-            super.onBackPressed();
+            AppManager.getInstance().finishActivity(HomeActivity.class);
+            jumpActivity(HomeActivity.class);
+            finish();
+            return;
         }
+        super.onBackPressed();
+    }
+
+    private Bundle createBundle() {
+        Bundle bundle = new Bundle();
+        bundle.putBoolean("useCache", true);
+        return bundle;
     }
 }

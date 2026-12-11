@@ -3,6 +3,7 @@ package com.github.tvbox.osc.util;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.text.TextUtils;
 
 import com.github.tvbox.osc.api.ApiConfig;
@@ -13,6 +14,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -26,8 +28,19 @@ public class DefaultConfig {
 
     public static List<MovieSort.SortData> adjustSort(String sourceKey, List<MovieSort.SortData> list, boolean withMy) {
         List<MovieSort.SortData> data = new ArrayList<>();
-        if (sourceKey != null) {
+        if (sourceKey != null && list != null) {
             SourceBean sb = ApiConfig.get().getSource(sourceKey);
+            if (sb == null || sb.getCategories() == null) {
+                for (MovieSort.SortData sortData : list) {
+                    if (sortData.filters == null)
+                        sortData.filters = new ArrayList<>();
+                    data.add(sortData);
+                }
+                if (withMy)
+                    data.add(0, new MovieSort.SortData("my0", "主页"));
+                Collections.sort(data);
+                return data;
+            }
             ArrayList<String> categories = sb.getCategories();
             if (!categories.isEmpty()) {
                 for (String cate : categories) {
@@ -48,7 +61,7 @@ public class DefaultConfig {
             }
         }
         if (withMy)
-            data.add(0, new MovieSort.SortData("my0", "我的"));
+            data.add(0, new MovieSort.SortData("my0", "主页"));
         Collections.sort(data);
         return data;
     }
@@ -105,27 +118,38 @@ public class DefaultConfig {
         return start > -1 ? fileName.substring(0, start) : fileName;
     }
 
-
-    private static final Pattern snifferMatch = Pattern.compile("http((?!http).){26,}?\\.(m3u8|mp4)\\?.*|http((?!http).){26,}\\.(m3u8|mp4)|http((?!http).){26,}?/m3u8\\?pt=m3u8.*|http((?!http).)*?default\\.ixigua\\.com/.*|http((?!http).)*?cdn-tos[^\\?]*|http((?!http).)*?/obj/tos[^\\?]*|http.*?/player/m3u8play\\.php\\?url=.*|http.*?/player/.*?[pP]lay\\.php\\?url=.*|http.*?/playlist/m3u8/\\?vid=.*|http.*?\\.php\\?type=m3u8&.*|http.*?/download.aspx\\?.*|http.*?/api/up_api.php\\?.*|https.*?\\.66yk\\.cn.*|http((?!http).)*?netease\\.com/file/.*");
-
+    private static final Pattern snifferMatch = Pattern.compile(
+            "http((?!http).){12,}?\\.(m3u8|mp4|flv|avi|mkv|rm|wmv|mpg|m4a|mp3|aac|mpd)\\?.*|" +
+            "http((?!http).){12,}\\.(m3u8|mp4|flv|avi|mkv|rm|wmv|mpg|m4a|mp3|aac|mpd)|" +
+            "http((?!http).)*?video/tos*|" +
+            "http((?!http).){20,}?/m3u8\\?pt=m3u8.*|" +
+            "http((?!http).)*?default\\.ixigua\\.com/.*|" +
+            "http((?!http).)*?dycdn-tos\\.pstatp[^\\?]*|" +
+            "http.*?/player/m3u8play\\.php\\?url=.*|" +
+            "http.*?/player/.*?[pP]lay\\.php\\?url=.*|" +
+            "http.*?/playlist/m3u8/\\?vid=.*|" +
+            "http.*?\\.php\\?type=m3u8&.*|" +
+            "http.*?/download.aspx\\?.*|" +
+            "http.*?/api/up_api.php\\?.*|" +
+            "https.*?\\.66yk\\.cn.*|" +
+            "http((?!http).)*?netease\\.com/file/.*"
+    );
     public static boolean isVideoFormat(String url) {
-        if (url.contains("=http") || url.contains("=https") || url.contains("=https%3a%2f") || url.contains("=http%3a%2f")) {
+        Uri uri = Uri.parse(url);
+        String path = uri.getPath();
+        if (TextUtils.isEmpty(path)) {
             return false;
         }
-        if (snifferMatch.matcher(url).find()) {
-            if (url.contains("cdn-tos") && (url.contains(".js") || url.contains(".css"))) {
-                return false;
-            }
-            return true;
-        }
+        if (snifferMatch.matcher(url).find()) return true;
         return false;
     }
 
 
     public static String safeJsonString(JsonObject obj, String key, String defaultVal) {
         try {
-            if (obj.has(key))
-                return obj.getAsJsonPrimitive(key).getAsString().trim();
+            if (obj.has(key)){
+                return obj.get(key).isJsonObject() || obj.get(key).isJsonArray()?obj.get(key).toString().trim():obj.getAsJsonPrimitive(key).getAsString().trim();
+            }
             else
                 return defaultVal;
         } catch (Throwable th) {
@@ -165,5 +189,19 @@ public class DefaultConfig {
         if (urlOri.startsWith("proxy://"))
             return urlOri.replace("proxy://", ControlManager.get().getAddress(true) + "proxy?");
         return urlOri;
+    }
+
+    private static final List<String> NO_AD_KEYWORDS = Arrays.asList(
+            "tx", "youku", "qq","qiyi", "letv", "leshi","sohu", "mgtv", "bilibili", "imgo","优酷", "芒果", "腾讯", "奇艺"
+    );
+
+    public static boolean noAd(String flag) {
+        if (flag == null || flag.isEmpty()) return false;
+        for (String keyword : NO_AD_KEYWORDS) {
+            if (flag.equals(keyword) || flag.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

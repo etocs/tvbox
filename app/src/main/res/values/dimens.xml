@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <dimen name="ts_10">10mm</dimen>
+    <dimen name="ts_14">14mm</dimen>
     <dimen name="ts_16">16mm</dimen>
+    <dimen name="ts_18">18mm</dimen>
+    <dimen name="ts_19">19mm</dimen>
     <dimen name="ts_20">20mm</dimen>
     <dimen name="ts_22">22mm</dimen>
     <dimen name="ts_24">24mm</dimen>
@@ -17,6 +21,7 @@
     <dimen name="radius_5">5mm</dimen>
     <dimen name="radius_10">8mm</dimen>
     <dimen name="radius_20">20mm</dimen>
+    <dimen name="preview_player_radius">14mm</dimen>
 
     <dimen name="vs_4_">-4mm</dimen>
     <dimen name="vs_20_">-20mm</dimen>
@@ -30,11 +35,14 @@
     <dimen name="vs_4">4mm</dimen>
     <dimen name="vs_5">5mm</dimen>
     <dimen name="vs_6">6mm</dimen>
+    <dimen name="vs_7">7mm</dimen>
     <dimen name="vs_8">8mm</dimen>
     <dimen name="vs_10">10mm</dimen>
     <dimen name="vs_12">12mm</dimen>
+    <dimen name="vs_14">14mm</dimen>
     <dimen name="vs_15">15mm</dimen>
     <dimen name="vs_20">20mm</dimen>
+    <dimen name="vs_25">25mm</dimen>
     <dimen name="vs_24">24mm</dimen>
     <dimen name="vs_28">28mm</dimen>
     <dimen name="vs_30">30mm</dimen>
@@ -63,11 +71,13 @@
     <dimen name="vs_190">190mm</dimen>
     <dimen name="vs_200">200mm</dimen>
     <dimen name="vs_214">214mm</dimen>
+    <dimen name="vs_204">204mm</dimen>
     <dimen name="vs_220">220mm</dimen>
     <dimen name="vs_230">230mm</dimen>
     <dimen name="vs_240">240mm</dimen>
     <dimen name="vs_250">250mm</dimen>
     <dimen name="vs_270">270mm</dimen>
+    <dimen name="vs_272">272mm</dimen>
     <dimen name="vs_280">280mm</dimen>
     <dimen name="vs_300">300mm</dimen>
     <dimen name="vs_320">320mm</dimen>
@@ -80,6 +90,7 @@
     <dimen name="vs_410">410mm</dimen>
     <dimen name="vs_470">470mm</dimen>
     <dimen name="vs_480">480mm</dimen>
+    <dimen name="vs_520">540mm</dimen>
     <dimen name="vs_600">600mm</dimen>
     <dimen name="vs_610">610mm</dimen>
     <dimen name="vs_640">640mm</dimen>

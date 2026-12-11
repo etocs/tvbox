@@ -62,6 +62,10 @@ public class Movie implements Serializable {
         @XStreamAlias("des")
         public String des;// <![CDATA[权来]
         public String sourceKey;
+        @XStreamAlias("tag")
+        public String tag;
+        @XStreamAlias("action")
+        public String action;
 
         @XStreamAlias("dl")
         public static class UrlBean implements Serializable {
