@@ -30,6 +30,8 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-33' 'build-tools;33.0.2'
+        with:
+          packages: 'platform-tools platforms;android-33 build-tools;33.0.2'
+          log-accepted-android-sdk-licenses: 'false'
       - run: printf "sdk.dir=%s\n" "$ANDROID_HOME" > local.properties
       - run: bash ./gradlew --no-daemon :app:testJavaDebugUnitTest
