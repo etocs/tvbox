@@ -1,0 +1,201 @@
+name: TVBox automatic signed release
+on:
+  workflow_run:
+    workflows: ['Check TVBox Android and Worker']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tvbox-signed-release-main
+  cancel-in-progress: false
+env:
+  SIGNER_SHA256: 9f0c9efe9be43766dd06aaa8601cf1e46ff5de01aef2033ec5855af1b68ecd14
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'etocs/tvbox' && github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+      commit: ${{ steps.version.outputs.commit }}
+      version: ${{ steps.version.outputs.version }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Check main and the next version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          echo build=false >> "$GITHUB_OUTPUT"
+          current=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)
+          if [[ "$SOURCE_SHA" != "$current" ]]; then
+            echo 'A newer main commit superseded this check; this run will not release.'
+            exit 0
+          fi
+          version=$(sed -nE "s/^[[:space:]]*versionName[[:space:]]+'([0-9]+\.[0-9]+\.[0-9]+)'[[:space:]]*$/\1/p" app/build.gradle)
+          code=$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]+([0-9]+)[[:space:]]*$/\1/p' app/build.gradle)
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$code" =~ ^[1-9][0-9]{0,8}$ ]]
+          tag="v$version"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" >/dev/null 2>"$RUNNER_TEMP/tvbox-release-lookup.log"; then
+            echo "$tag is already published; nothing to overwrite."
+            exit 0
+          elif ! grep -Eq 'HTTP 404([^0-9]|$)' "$RUNNER_TEMP/tvbox-release-lookup.log"; then
+            cat "$RUNNER_TEMP/tvbox-release-lookup.log" >&2
+            exit 1
+          fi
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$latest" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          if [[ "$(printf '%s\n' "$latest" "$tag" | sort -V | tail -n1)" != "$tag" || "$latest" == "$tag" ]]; then
+            echo 'Version is not newer than the current release.'
+            exit 1
+          fi
+          if [[ "$latest" == v1.4.0 ]]; then
+            previous_code=7
+          else
+            mkdir -p "$RUNNER_TEMP/tvbox-latest"
+            gh release download "$latest" --repo "$GITHUB_REPOSITORY" --pattern update.json --dir "$RUNNER_TEMP/tvbox-latest"
+            previous_code=$(jq -er '.versionCode | select(type == "number" and . > 0 and . == floor)' "$RUNNER_TEMP/tvbox-latest/update.json")
+          fi
+          if (( code <= previous_code )); then
+            echo "::error::Increase versionCode above $previous_code to release $tag."
+            exit 1
+          fi
+          {
+            echo build=true
+            echo "version=$version"
+            echo "code=$code"
+            echo "commit=$SOURCE_SHA"
+          } >> "$GITHUB_OUTPUT"
+  verify-signing:
+    if: github.repository == 'etocs/tvbox' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check the configured private key without producing an APK
+        env:
+          KS_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KS_B64" || -z "$KS_PASS" || -z "$KEY_PASS" ]]; then
+            echo '::error::Missing official signing secret; no artifact or release was produced.'
+            exit 1
+          fi
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s' "$KS_B64" | base64 -d > "$tmp/release.p12"
+          keytool -exportcert -alias TVBoxOSC -keystore "$tmp/release.p12" -storepass:env KS_PASS -file "$tmp/cert.der" >/dev/null
+          actual=$(sha256sum "$tmp/cert.der" | cut -d' ' -f1)
+          [[ "$actual" == "$SIGNER_SHA256" ]]
+          printf 'TVBox signing ownership check\n' > "$tmp/check.txt"
+          jar --create --file "$tmp/check.jar" -C "$tmp" check.txt
+          jarsigner -keystore "$tmp/release.p12" -storepass:env KS_PASS -keypass:env KEY_PASS "$tmp/check.jar" TVBoxOSC >/dev/null
+          jarsigner -verify "$tmp/check.jar" >/dev/null
+          echo 'Official signer matches TVBox 1.4.0; the private key can sign. No APK was published.'
+  signed-apk:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-33 build-tools;33.0.2'
+          log-accepted-android-sdk-licenses: 'false'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and pin the APK to the existing official certificate
+        env:
+          KS_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CODE: ${{ needs.prepare.outputs.code }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KS_B64" || -z "$ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD" || -z "$ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD" ]]; then
+            echo '::error::Missing official signing secret. No fallback to debug signing.'
+            exit 1
+          fi
+          umask 077
+          export ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS=TVBoxOSC
+          export ORG_GRADLE_PROJECT_RELEASE_STORE_FILE="$(mktemp "$RUNNER_TEMP/tvbox-release.XXXXXX")"
+          trap 'rm -f -- "$ORG_GRADLE_PROJECT_RELEASE_STORE_FILE"' EXIT
+          printf '%s' "$KS_B64" | base64 -d > "$ORG_GRADLE_PROJECT_RELEASE_STORE_FILE"
+          unset KS_B64
+          keytool -exportcert -alias TVBoxOSC -keystore "$ORG_GRADLE_PROJECT_RELEASE_STORE_FILE" -storepass:env ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD -file "$RUNNER_TEMP/tvbox-cert.der" >/dev/null
+          [[ "$(sha256sum "$RUNNER_TEMP/tvbox-cert.der" | cut -d' ' -f1)" == "$SIGNER_SHA256" ]]
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+          bash ./gradlew --no-daemon :app:assembleJavaRelease
+          mkdir -p dist
+          name="TVBox-$VERSION-arm-release.apk"
+          cp app/build/outputs/apk/java/release/TVBox_release-java.apk "dist/$name"
+          "$ANDROID_HOME/build-tools/33.0.2/aapt" dump badging "dist/$name" > "$RUNNER_TEMP/tvbox-apk-meta.txt"
+          grep -Fq "package: name='com.github.tvbox.osc' versionCode='$CODE' versionName='$VERSION'" "$RUNNER_TEMP/tvbox-apk-meta.txt"
+          "$ANDROID_HOME/build-tools/33.0.2/apksigner" verify --verbose --print-certs "dist/$name" > "$RUNNER_TEMP/tvbox-apk-sig.txt" 2>&1
+          grep -Fxq "Signer #1 certificate SHA-256 digest: $SIGNER_SHA256" "$RUNNER_TEMP/tvbox-apk-sig.txt"
+          test "$(grep -c 'certificate SHA-256 digest:' "$RUNNER_TEMP/tvbox-apk-sig.txt")" = 1
+          cd dist
+          sha256sum "$name" > SHA256SUMS.txt
+          digest=$(cut -d' ' -f1 SHA256SUMS.txt)
+          jq -n --argjson code "$CODE" --arg version "$VERSION" --arg sha "$digest" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$name" \
+            '{versionCode:$code,versionName:$version,sha256:$sha,apk:[$url]}' > update.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tvbox-official
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: [prepare, signed-apk]
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tvbox-official
+          path: dist
+      - name: Publish the checked commit without overwriting existing releases
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.commit }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)
+          if [[ "$SOURCE_SHA" != "$current" ]]; then
+            echo 'Main changed before publication; the newer successful check will take over.'
+            exit 0
+          fi
+          sha256sum -c SHA256SUMS.txt
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
+            --title "TVBox $VERSION" --generate-notes --latest \
+            "TVBox-$VERSION-arm-release.apk" SHA256SUMS.txt update.json
