@@ -14,7 +14,7 @@ public class AbsJson implements Serializable {
     public int code;    // : 1
     public String limit;    // : "20"
     public ArrayList<AbsJsonVod> list; // : [{vod_id: 71930, type_id: 22, type_id_1: 20, group_id: 0, vod_name: "意式情歌",…},…]
-    public String msg;  // : "数据列表"
+    public String msg;  // : "提示信息"
     public int page;    // : "2"
     public int pagecount;   // : 209
     public int total;   // : 4166
@@ -22,7 +22,7 @@ public class AbsJson implements Serializable {
 
     public class AbsJsonVod implements Serializable {
         public int group_id; //: 0
-        public int type_id; //: 32
+        public String type_id; //: 32
         public int type_id_1; //: 31
         public String type_name; //: "国产剧"
         public String vod_actor; //: "黄小戈,赵旭东,时男,傅隽,张佳琳"
@@ -104,12 +104,19 @@ public class AbsJson implements Serializable {
         public String vod_weekday; //: ""
         public String vod_writer; //: "周炎青,刘恒,支雅雪,孙露军,李璐,王梦璇"
         public String vod_year; //: "2021"
+        public String action;
 
         public Movie.Video toXmlVideo() {
             Movie.Video video = new Movie.Video();
+            video.tag = vod_tag;
+            video.action = action;
             video.last = vod_time;
             video.id = vod_id;
-            video.tid = type_id;
+            try {
+                video.tid = Integer.parseInt(type_id);
+            } catch (NumberFormatException ignored) {
+                video.tid = 0;
+            }
             video.name = vod_name;
             video.type = type_name;
             // video.dt = vod_play_from == null ? "" : vod_play_from.replace("$$$", ",");
@@ -130,13 +137,12 @@ public class AbsJson implements Serializable {
                 String[] playFlags = vod_play_from.split("\\$\\$\\$");
                 String[] playUrls = vod_play_url.split("\\$\\$\\$");
                 List<Movie.Video.UrlBean.UrlInfo> infoList = new ArrayList<>();
-                for (int i = 0; i < playFlags.length; i++) {
+                for (int i = 0; i < playFlags.length && i < playUrls.length; i++) {
+                    if (playFlags[i].trim().isEmpty() || playUrls[i].trim().isEmpty())
+                        continue;
                     Movie.Video.UrlBean.UrlInfo urlInfo = new Movie.Video.UrlBean.UrlInfo();
-                    urlInfo.flag = playFlags[i];
-                    if (i < playUrls.length)
-                        urlInfo.urls = playUrls[i];
-                    else
-                        urlInfo.urls = "";
+                    urlInfo.flag = playFlags[i].trim();
+                    urlInfo.urls = playUrls[i];
                     infoList.add(urlInfo);
                 }
                 urlBean.infoList = infoList;
@@ -168,6 +174,7 @@ public class AbsJson implements Serializable {
         }
         movie.videoList = videoList;
         xml.movie = movie;
+        xml.msg = msg;
         return xml;
     }
 }

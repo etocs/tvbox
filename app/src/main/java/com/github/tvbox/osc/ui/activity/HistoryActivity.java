@@ -1,19 +1,25 @@
 package com.github.tvbox.osc.ui.activity;
 
-import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
 import android.view.animation.BounceInterpolator;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.github.tvbox.osc.R;
+import com.github.tvbox.osc.api.ApiConfig;
 import com.github.tvbox.osc.base.BaseActivity;
+import com.github.tvbox.osc.bean.Movie;
+import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.bean.VodInfo;
 import com.github.tvbox.osc.cache.RoomDataManger;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.ui.adapter.HistoryAdapter;
+import com.github.tvbox.osc.ui.dialog.ConfirmClearDialog;
 import com.github.tvbox.osc.util.FastClickCheckUtil;
+import com.github.tvbox.osc.util.HawkConfig;
+import com.orhanobut.hawk.Hawk;
 import com.owen.tvrecyclerview.widget.TvRecyclerView;
 import com.owen.tvrecyclerview.widget.V7GridLayoutManager;
 
@@ -30,15 +36,21 @@ import java.util.List;
  * @description:
  */
 public class HistoryActivity extends BaseActivity {
-    private TextView tvDel;
+    private ImageView tvDelete;
+    private ImageView tvClear;
     private TextView tvDelTip;
     private TvRecyclerView mGridView;
-    private HistoryAdapter historyAdapter;
+    public static HistoryAdapter historyAdapter;
     private boolean delMode = false;
 
     @Override
     protected int getLayoutResID() {
         return R.layout.activity_history;
+    }
+
+    @Override
+    protected boolean shouldRefreshAutoSize() {
+        return true;
     }
 
     @Override
@@ -48,32 +60,42 @@ public class HistoryActivity extends BaseActivity {
     }
 
     private void toggleDelMode() {
+    	HawkConfig.hotVodDelete = !HawkConfig.hotVodDelete;
+        historyAdapter.notifyDataSetChanged();
         delMode = !delMode;
-        tvDelTip.setVisibility(delMode ? View.VISIBLE : View.GONE);
-        tvDel.setTextColor(delMode ? getResources().getColor(R.color.color_FF0057) : Color.WHITE);
+        tvDelTip.setVisibility(delMode ? View.VISIBLE : View.GONE);        
     }
 
     private void initView() {
         EventBus.getDefault().register(this);
-        tvDel = findViewById(R.id.tvDel);
+        tvDelete = findViewById(R.id.tvDelete);
+        tvClear = findViewById(R.id.tvClear);
         tvDelTip = findViewById(R.id.tvDelTip);
         mGridView = findViewById(R.id.mGridView);
         mGridView.setHasFixedSize(true);
         mGridView.setLayoutManager(new V7GridLayoutManager(this.mContext, isBaseOnWidth() ? 5 : 6));
         historyAdapter = new HistoryAdapter();
         mGridView.setAdapter(historyAdapter);
-        tvDel.setOnClickListener(new View.OnClickListener() {
+        tvDelete.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 toggleDelMode();
+            }
+        });
+        tvClear.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ConfirmClearDialog dialog = new ConfirmClearDialog(mContext, "History");
+                dialog.show();
             }
         });
         mGridView.setOnInBorderKeyEventListener(new TvRecyclerView.OnInBorderKeyEventListener() {
             @Override
             public boolean onInBorderKeyEvent(int direction, View focused) {
                 if (direction == View.FOCUS_UP) {
-                    tvDel.setFocusable(true);
-                    tvDel.requestFocus();
+                    tvDelete.setFocusable(true);
+                    tvClear.setFocusable(true);
+                    tvDelete.requestFocus();
                 }
                 return false;
             }
@@ -98,33 +120,8 @@ public class HistoryActivity extends BaseActivity {
             @Override
             public void onItemClick(BaseQuickAdapter adapter, View view, int position) {
                 FastClickCheckUtil.check(view);
+                if (position == -1) return;
                 VodInfo vodInfo = historyAdapter.getData().get(position);
-
-                //HistoryDialog historyDialog = new HistoryDialog().build(mContext, vodInfo).setOnHistoryListener(new HistoryDialog.OnHistoryListener() {
-                //    @Override
-                //    public void onLook(VodInfo vodInfo) {
-                //        if (vodInfo != null) {
-                //            Bundle bundle = new Bundle();
-                //            bundle.putInt("id", vodInfo.id);
-                //            bundle.putString("sourceKey", vodInfo.sourceKey);
-                //            jumpActivity(DetailActivity.class, bundle);
-                //        }
-                //    }
-
-                //    @Override
-                //    public void onDelete(VodInfo vodInfo) {
-                //        if (vodInfo != null) {
-                //               for (int i = 0; i < historyAdapter.getData().size(); i++) {
-                //                    if (vodInfo.id == historyAdapter.getData().get(i).id) {
-                //                        historyAdapter.remove(i);
-                //                        break;
-                //                    }
-                //                }
-                //                RoomDataManger.deleteVodRecord(vodInfo.sourceKey, vodInfo);
-                //        }
-                //    }
-                //});
-                //historyDialog.show();
 
                 if (vodInfo != null) {
                     if (delMode) {
@@ -134,9 +131,37 @@ public class HistoryActivity extends BaseActivity {
                         Bundle bundle = new Bundle();
                         bundle.putString("id", vodInfo.id);
                         bundle.putString("sourceKey", vodInfo.sourceKey);
-                        jumpActivity(DetailActivity.class, bundle);
+                        SourceBean sourceBean = ApiConfig.get().getSource(vodInfo.sourceKey);
+                        if(sourceBean!=null){
+                            bundle.putString("title", vodInfo.name);
+                            bundle.putString("picture", vodInfo.pic);
+                            jumpActivity(DetailActivity.class, bundle);
+                        }else {
+                            bundle.putString("title", vodInfo.name);
+                            if(Hawk.get(HawkConfig.FAST_SEARCH_MODE, true)){
+                                jumpActivity(FastSearchActivity.class, bundle);
+                            }else {
+                                jumpActivity(SearchActivity.class, bundle);
+                            }
+                        }
                     }
                 }
+            }
+        });
+        historyAdapter.setOnItemLongClickListener(new BaseQuickAdapter.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(BaseQuickAdapter adapter, View view, int position) {
+                VodInfo vodInfo = historyAdapter.getData().get(position);
+                if (vodInfo != null) {
+                    Bundle bundle = new Bundle();
+                    bundle.putString("title", vodInfo.name);
+                    if (Hawk.get(HawkConfig.FAST_SEARCH_MODE, true)) {
+                        jumpActivity(FastSearchActivity.class, bundle);
+                    } else {
+                        jumpActivity(SearchActivity.class, bundle);
+                    }
+                }
+                return true;
             }
         });
     }
@@ -145,6 +170,7 @@ public class HistoryActivity extends BaseActivity {
         List<VodInfo> allVodRecord = RoomDataManger.getAllVodRecord(100);
         List<VodInfo> vodInfoList = new ArrayList<>();
         for (VodInfo vodInfo : allVodRecord) {
+            if (vodInfo.playNote != null && !vodInfo.playNote.isEmpty())vodInfo.note = "上次看到" + vodInfo.playNote;
             vodInfoList.add(vodInfo);
         }
         historyAdapter.setNewData(vodInfoList);
