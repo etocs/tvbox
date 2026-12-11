@@ -156,6 +156,7 @@ public class CollectActivity extends BaseActivity {
         List<VodCollect> allVodRecord = RoomDataManger.getAllVodCollect();
         List<VodCollect> vodInfoList = new ArrayList<>();
         for (VodCollect vodInfo : allVodRecord) {
+            if (vodInfo == null || com.github.tvbox.osc.util.ContentFilter.blockTitle(vodInfo.name)) continue;
             vodInfoList.add(vodInfo);
         }
         collectAdapter.setNewData(vodInfoList);

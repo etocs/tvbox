@@ -170,6 +170,8 @@ public class HistoryActivity extends BaseActivity {
         List<VodInfo> allVodRecord = RoomDataManger.getAllVodRecord(100);
         List<VodInfo> vodInfoList = new ArrayList<>();
         for (VodInfo vodInfo : allVodRecord) {
+            if (vodInfo == null || com.github.tvbox.osc.util.ContentFilter.blockTitle(vodInfo.name)
+                    || com.github.tvbox.osc.util.ContentFilter.blockCategory(vodInfo.type)) continue;
             if (vodInfo.playNote != null && !vodInfo.playNote.isEmpty())vodInfo.note = "上次看到" + vodInfo.playNote;
             vodInfoList.add(vodInfo);
         }

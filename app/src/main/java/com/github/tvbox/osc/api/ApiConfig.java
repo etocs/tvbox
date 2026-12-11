@@ -27,6 +27,7 @@ import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.finder.LocalSourceStore;
 import com.github.tvbox.osc.finder.SourceFinder;
 import com.github.tvbox.osc.server.ControlManager;
+import com.github.tvbox.osc.util.ContentFilter;
 import com.github.tvbox.osc.util.AES;
 import com.github.tvbox.osc.util.AdBlocker;
 import com.github.tvbox.osc.util.DefaultConfig;
@@ -1239,9 +1240,10 @@ public class ApiConfig {
         for (JsonElement groupElement : livesArray) {
             LiveChannelGroup liveChannelGroup = new LiveChannelGroup();
             liveChannelGroup.setLiveChannels(new ArrayList<LiveChannelItem>());
-            liveChannelGroup.setGroupIndex(groupIndex++);
+
             String groupName = ((JsonObject) groupElement).get("group").getAsString().trim();
             String[] splitGroupName = groupName.split("_", 2);
+            if (ContentFilter.blockCategory(splitGroupName[0])) continue;
             liveChannelGroup.setGroupName(splitGroupName[0]);
             if (splitGroupName.length > 1)
                 liveChannelGroup.setGroupPassword(splitGroupName[1]);
@@ -1261,6 +1263,8 @@ public class ApiConfig {
                 liveChannelItem.setChannelReferer(DefaultConfig.safeJsonString(obj, "referer", ""));
                 liveChannelItem.setChannelTvgId(DefaultConfig.safeJsonString(obj, "tvg-id", ""));
                 liveChannelItem.setChannelTvgName(DefaultConfig.safeJsonString(obj, "tvg-name", ""));
+                if (ContentFilter.blockTitle(liveChannelItem.getChannelName())
+                        || ContentFilter.blockTitle(liveChannelItem.getChannelTvgName())) continue;
                 if (obj.has("parse")) {
                     try {
                         liveChannelItem.setChannelParse(obj.get("parse").getAsInt());
@@ -1292,6 +1296,7 @@ public class ApiConfig {
                 int sourceIndex = 1;
                 for (String url : urls) {
                     String[] splitText = url.split("\\$", 2);
+                    if (ContentFilter.blockRoute(splitText.length > 1 ? splitText[1] : null, splitText[0])) continue;
                     sourceUrls.add(splitText[0]);
                     if (splitText.length > 1)
                         sourceNames.add(splitText[1]);
@@ -1299,6 +1304,7 @@ public class ApiConfig {
                         sourceNames.add("源" + Integer.toString(sourceIndex));
                     sourceIndex++;
                 }
+                if (sourceUrls.isEmpty()) continue;
                 liveChannelItem.setChannelSourceNames(sourceNames);
                 liveChannelItem.setChannelUrls(sourceUrls);
                 if (mergeLiveChannel(liveChannelGroup.getLiveChannels(), liveChannelItem)) {
@@ -1306,7 +1312,10 @@ public class ApiConfig {
                     liveChannelItem.setChannelNum(++channelNum);
                 }
             }
-            liveChannelGroupList.add(liveChannelGroup);
+            if (!liveChannelGroup.getLiveChannels().isEmpty()) {
+                liveChannelGroup.setGroupIndex(groupIndex++);
+                liveChannelGroupList.add(liveChannelGroup);
+            }
         }
     }
 

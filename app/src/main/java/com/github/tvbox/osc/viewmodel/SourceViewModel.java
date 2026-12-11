@@ -23,6 +23,7 @@ import com.github.tvbox.osc.bean.MovieSort;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.player.thirdparty.RemoteTVBox;
+import com.github.tvbox.osc.util.ContentFilter;
 import com.github.tvbox.osc.util.DefaultConfig;
 import com.github.tvbox.osc.util.FileUtils;
 import com.github.tvbox.osc.util.HawkConfig;
@@ -141,6 +142,9 @@ public class SourceViewModel extends ViewModel {
     private static AbsSortXml attachSortSource(String sourceKey, AbsSortXml sortXml) {
         if (sortXml != null) {
             sortXml.sourceKey = sourceKey;
+            sortXml.videoList = ContentFilter.keepVideos(sortXml.videoList);
+            if (sortXml.list != null) sortXml.list.videoList = ContentFilter.keepVideos(sortXml.list.videoList);
+            if (sortXml.classes != null) sortXml.classes.sortList = ContentFilter.keepCategories(sortXml.classes.sortList);
         }
         return sortXml;
     }
@@ -786,7 +790,11 @@ public class SourceViewModel extends ViewModel {
     
         SourceBean sourceBean = ApiConfig.get().getSource(sourceKey);
         if (isPushFallback(sourceKey, sourceBean)) {
-            detailResult.postValue(createPushDetail(urlid, sourceKey));
+            if (ContentFilter.blockUrl(urlid)) {
+                AbsXml blocked = new AbsXml();
+                blocked.sourceKey = sourceKey;
+                detailResult.postValue(blocked);
+            } else detailResult.postValue(createPushDetail(urlid, sourceKey));
             return;
         }
         int type = sourceBean.getType();
@@ -1441,6 +1449,10 @@ public class SourceViewModel extends ViewModel {
                     LOG.i("echo--getPlay--ignore stale result");
                     return;
                 }
+                if (result != null && ContentFilter.blockUrl(result.optString("url", ""))) {
+                    playResult.setValue(null);
+                    return;
+                }
                 playResult.setValue(result);
             }
         });
@@ -1590,9 +1602,11 @@ public class SourceViewModel extends ViewModel {
         data.sourceKey = sourceKey;
         data.searchToken = searchToken;
         if (data.movie != null && data.movie.videoList != null) {
+            data.movie.videoList = ContentFilter.keepVideos(data.movie.videoList);
             for (Movie.Video video : data.movie.videoList) {
                 if (video.urlBean != null && video.urlBean.infoList != null) {
                     for (Movie.Video.UrlBean.UrlInfo urlInfo : video.urlBean.infoList) {
+                        if (urlInfo.urls == null) continue;
                         String[] str = null;
                         if (urlInfo.urls.contains("#")) {
                             str = urlInfo.urls.split("#");

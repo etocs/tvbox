@@ -956,6 +956,10 @@ public class PlayFragment extends BaseLazyFragment {
     }
 
     void playUrl(String url, HashMap<String, String> headers) {
+        if (com.github.tvbox.osc.util.ContentFilter.blockUrl(url)) {
+            handleResolvePlayUrlFailed("内容筛选已拦截此线路");
+            return;
+        }
         startSwitchLinePlayTimeout();
         url = attachProxySiteKey(url);
         if(!url.startsWith("data:application"))EventBus.getDefault().post(new RefreshEvent(RefreshEvent.TYPE_REFRESH, url));//更新播放地址
@@ -975,6 +979,10 @@ public class PlayFragment extends BaseLazyFragment {
         mController.playM3u8(url,headers);
     }
     public void goPlayUrl(String url, HashMap<String, String> headers) {
+        if (com.github.tvbox.osc.util.ContentFilter.blockUrl(url)) {
+            handleResolvePlayUrlFailed("内容筛选已拦截此线路");
+            return;
+        }
         LOG.i("echo-goPlayUrl:" + url);
         if (TextUtils.isEmpty(url)) {
             handleResolvePlayUrlFailed("获取播放地址为空");
