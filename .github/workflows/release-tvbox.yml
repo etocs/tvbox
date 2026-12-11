@@ -32,8 +32,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-33 build-tools;33.0.2'
+          log-accepted-android-sdk-licenses: 'false'
       - uses: gradle/actions/setup-gradle@v4
-      - run: sdkmanager 'platforms;android-33' 'build-tools;33.0.2'
       - name: Build and verify the release APK
         env:
           KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
