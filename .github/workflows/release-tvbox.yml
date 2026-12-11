@@ -9,8 +9,49 @@ concurrency:
   group: release-tvbox-v1.4.0
   cancel-in-progress: false
 jobs:
+  preflight:
+    if: github.repository == 'etocs/tvbox'
+    runs-on: ubuntu-24.04
+    outputs:
+      already_published: ${{ steps.release.outputs.already_published }}
+    steps:
+      - name: Verify existing signed release before requesting a signing key
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.4.0
+          APK: TVBox-1.4.0-arm-release.apk
+          RELEASE_COMMIT: 7d1a86da7d5c9adddb952275b5d20e88434f0f7e
+          APK_SHA256: 86255eb472100c472d5278a786ef2dac63ae85c5ff0aa67b34c4a230ebc38d65
+        run: |
+          set -euo pipefail
+          response=$(mktemp -d)
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" >"$response/release.json" 2>"$response/error.log"; then
+            if grep -Eq 'HTTP 404([^0-9]|$)' "$response/error.log"; then
+              echo 'already_published=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            cat "$response/error.log" >&2
+            exit 1
+          fi
+          jq -e --arg tag "$TAG" --arg apk "$APK" '
+            .tag_name == $tag and .draft == false and
+            ([.assets[] | select(.name == $apk or .name == "SHA256SUMS.txt") | select(.state == "uploaded" and .size > 0)] | length == 2)
+          ' "$response/release.json" >/dev/null
+          actual_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          if [ "$actual_commit" != "$RELEASE_COMMIT" ]; then
+            echo '::error::Existing release tag does not resolve to the verified source commit.'
+            exit 1
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$response" --pattern "$APK" --pattern SHA256SUMS.txt
+          printf '%s  %s\n' "$APK_SHA256" "$response/$APK" | sha256sum -c -
+          grep -Fxq "$APK_SHA256  $APK" "$response/SHA256SUMS.txt"
+          echo 'already_published=true' >> "$GITHUB_OUTPUT"
+          echo "### $TAG is already published and verified" >> "$GITHUB_STEP_SUMMARY"
+          echo 'The official APK and its checksum match. This run will not rebuild, re-sign, or replace the release.' >> "$GITHUB_STEP_SUMMARY"
   signed-apk:
-    if: github.repository == 'etocs/tvbox' && github.ref == 'refs/heads/release/v1.4.0'
+    needs: preflight
+    if: github.repository == 'etocs/tvbox' && github.ref == 'refs/heads/release/v1.4.0' && needs.preflight.outputs.already_published == 'false'
     runs-on: ubuntu-24.04
     steps:
       - name: Verify official signing configuration exists
