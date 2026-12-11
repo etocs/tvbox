@@ -1,0 +1,21 @@
+name = "tvbox-remote"
+main = "worker.mjs"
+compatibility_date = "2026-06-01"
+workers_dev = false
+preview_urls = false
+
+routes = [
+  { pattern = "tvbox-admin.example.com", custom_domain = true },
+  { pattern = "tvbox-device.example.com", custom_domain = true }
+]
+
+[vars]
+ADMIN_ORIGIN = "https://tvbox-admin.example.com"
+DEVICE_ORIGIN = "https://tvbox-device.example.com"
+ACCESS_ISSUER = "https://your-team.cloudflareaccess.com"
+ACCESS_AUD = "replace-with-Cloudflare-Access-application-AUD"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tvbox-remote"
+database_id = "replace-with-D1-database-id"

@@ -894,6 +894,7 @@ public class HomeActivity extends BaseActivity {
         dismissHomeDialogs();
         mHandler.removeCallbacksAndMessages(null);
         com.github.tvbox.osc.server.RemoteAdminController.stop();
+        if (isFinishing()) com.github.tvbox.osc.server.WorkerRemoteController.stop();
         super.onDestroy();
         unregisterEventBus();
         if (isFinishing()) {

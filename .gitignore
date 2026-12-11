@@ -112,3 +112,9 @@ lint/outputs/
 lint/tmp/
 lint/reports/
 update-repo/
+
+# Local Cloudflare configuration and secrets
+/cloudflare-worker/wrangler.toml
+/cloudflare-worker/.dev.vars*
+/cloudflare-worker/.wrangler/
+/cloudflare-worker/node_modules/
