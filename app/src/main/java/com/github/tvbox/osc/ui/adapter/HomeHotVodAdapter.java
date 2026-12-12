@@ -23,7 +23,7 @@ import me.jessyan.autosize.utils.AutoSizeUtils;
 
 public class HomeHotVodAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHolder> {
     private int defaultWidth;
-    private final ImgUtil.Style style;
+    private ImgUtil.Style style;
     private String tvRateValue;
 
     public HomeHotVodAdapter(ImgUtil.Style style, String tvRate) {
@@ -33,6 +33,12 @@ public class HomeHotVodAdapter extends BaseQuickAdapter<Movie.Video, BaseViewHol
         }
         this.style = style;
         this.tvRateValue = tvRate;
+    }
+
+    public void useSiteRecommendations(ImgUtil.Style style) {
+        tvRateValue = "站点推荐";
+        this.style = style;
+        if (style != null) defaultWidth = ImgUtil.getStyleDefaultWidth(style);
     }
 
     @Override

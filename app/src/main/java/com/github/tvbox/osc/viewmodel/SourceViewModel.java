@@ -210,6 +210,7 @@ public class SourceViewModel extends ViewModel {
         final boolean wantsPosters = Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 1;
         final int type = source.getType();
         final AbsSortXml cached = shouldBypassSortCache(sourceKey, source) ? null : sortCache.get(homeCacheKey(sourceKey,source));
+        homeGate.observe(request, name, cached != null);
         if (cached != null) {
             mainHandler.post(() -> {
                 if (showHome(request, sourceKey, cached) && wantsPosters && !hasHomeRecVideos(cached))
@@ -219,7 +220,7 @@ public class SourceViewModel extends ViewModel {
         }
 
         final Runnable deadline = () -> {
-            if (!homeGate.complete(request, false)) return;
+            if (!homeGate.complete(request, false, HomeDiagnostics.Problem.TIMEOUT)) return;
             if (homeJob != null) homeJob.cancel(true);
             LOG.i("首页栏目请求超时");
             sortResult.setValue(attachSortSource(sourceKey, new AbsSortXml()));
@@ -246,16 +247,20 @@ public class SourceViewModel extends ViewModel {
                         fetchHomePosters(request, source, categories);
                     });
                 } catch (Exception error) {
-                    mainHandler.post(() -> showHome(request, sourceKey, null));
+                    HomeDiagnostics.Problem failure = HomeDiagnostics.classify(error);
+                    mainHandler.post(() -> showHome(request, sourceKey, null, failure));
                 }
             });
         } catch (java.util.concurrent.RejectedExecutionException busy) {
-            mainHandler.post(() -> showHome(request, sourceKey, null));
+            mainHandler.post(() -> showHome(request, sourceKey, null, HomeDiagnostics.Problem.BUSY));
         }
     }
 
     public void cancelHomeLoad() {
         homeGate.begin();
+        // LiveData can replay an already completed request to a recreated Activity.
+        if (sortResult.getValue() != null) sortResult.setValue(null);
+        if (recommendations.getValue() != null) recommendations.setValue(null);
         if (homeDeadline != null) mainHandler.removeCallbacks(homeDeadline);
         if (homeJob != null) homeJob.cancel(true);
         if (posterJob != null) posterJob.cancel(true);
@@ -272,11 +277,15 @@ public class SourceViewModel extends ViewModel {
     }
 
     private boolean showHome(int request, String sourceKey, AbsSortXml result) {
+        return showHome(request, sourceKey, result, HomeDiagnostics.Problem.NO_DATA);
+    }
+
+    private boolean showHome(int request, String sourceKey, AbsSortXml result, HomeDiagnostics.Problem failure) {
         boolean usable = result != null
                 && ((result.classes != null && result.classes.sortList != null && !result.classes.sortList.isEmpty())
                     || hasHomeRecVideos(result)
                     || (result.list != null && result.list.videoList != null && !result.list.videoList.isEmpty()));
-        if (!homeGate.complete(request, usable)) return false;
+        if (!homeGate.complete(request, usable, failure)) return false;
         if (homeDeadline != null) mainHandler.removeCallbacks(homeDeadline);
         if (usable && !shouldBypassSortCache(sourceKey, ApiConfig.get().getSource(sourceKey))
                 && !hasActionSort(result)) sortCache.put(homeCacheKey(sourceKey, ApiConfig.get().getSource(sourceKey)), result);

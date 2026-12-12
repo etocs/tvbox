@@ -14,13 +14,13 @@ import java.util.regex.Pattern;
 public final class ContentFilter {
     private static final Pattern FORMAT = Pattern.compile("\\p{Cf}");
     private static final Pattern EXPLICIT = Pattern.compile(
-            "色情|成人(?:视频|影片|影视|频道|漫画|专区)|擦边(?:视频|直播|写真|专区)?|软色情|成人视频|"
+            "色情|成人(?:视频|視頻|影片|影视|影視|频道|頻道|漫画|漫畫|专区|專區)|擦[边邊](?:视频|視頻|直播|写真|寫真|专区|專區)?|"
             + "(?:^|[^a-z0-9])(?:porn(?:hub|ography)?|xvideos|xnxx|hentai|nsfw)(?:[^a-z0-9]|$)");
     private static final Pattern EXPLICIT_CATEGORY = Pattern.compile(
-            "^(?:成人|成人区|成人专栏|情色(?:影片|电影|频道)?|三级片|福利姬|性感写真|adult(?:[ _-]+(?:content|only|channel|movies|film))?|xxx)(?:[ _-]*(?:18\\+|\\(18\\+\\)))?$");
+            "^(?:成人|成人[区區]|成人(?:专栏|專欄)|情色(?:影片|电影|電影|频道|頻道)?|三[级級]片|福利姬|性感(?:写真|寫真)|adult(?:[ _-]+(?:content|only|channel|movies|film))?|xxx)(?:[ _-]*(?:18\\+|\\(18\\+\\)))?$");
     private static final Pattern EDUCATIONAL = Pattern.compile(
-            "(?:色情|成人影视|情色|三级片).{0,8}(?:研究|史|调查|教育|治理|识别|过滤|危害|专题纪录片)"
-            + "|(?:反|抵制|打击|防范|拒绝)(?:软)?色情|(?:anti[- _]?porn|pornography (?:study|prevention))");
+            "(?:色情|成人(?:影视|影視)|情色|三[级級]片).{0,8}(?:研究|史|调查|調查|教育|治理|识别|識別|过滤|過濾|危害|专题纪录片|專題紀錄片)"
+            + "|(?:反|抵制|打击|打擊|防范|防範|拒绝|拒絕)(?:[软軟])?色情|(?:anti[- _]?porn|pornography (?:study|prevention))");
 
     private ContentFilter() {}
 

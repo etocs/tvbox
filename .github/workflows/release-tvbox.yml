@@ -1,7 +1,5 @@
-name: Publish officially signed TVBox APK
+name: Verify archived TVBox 1.4.0 APK
 on:
-  push:
-    branches: ['release/v1.4.0']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,13 +8,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
-    if: github.repository == 'etocs/tvbox'
+    if: github.repository == 'etocs/tvbox' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    outputs:
-      already_published: ${{ steps.release.outputs.already_published }}
     steps:
-      - name: Verify existing signed release before requesting a signing key
-        id: release
+      - name: Verify pre-existing historical APK; never build or sign
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v1.4.0
@@ -26,10 +21,11 @@ jobs:
         run: |
           set -euo pipefail
           response=$(mktemp -d)
+          trap 'rm -rf -- "$response"' EXIT
           if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" >"$response/release.json" 2>"$response/error.log"; then
             if grep -Eq 'HTTP 404([^0-9]|$)' "$response/error.log"; then
-              echo 'already_published=false' >> "$GITHUB_OUTPUT"
-              exit 0
+              echo '::error::Archived v1.4.0 release missing; never recreate it with the current signing key.'
+              exit 1
             fi
             cat "$response/error.log" >&2
             exit 1
@@ -46,95 +42,5 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$response" --pattern "$APK" --pattern SHA256SUMS.txt
           printf '%s  %s\n' "$APK_SHA256" "$response/$APK" | sha256sum -c -
           grep -Fxq "$APK_SHA256  $APK" "$response/SHA256SUMS.txt"
-          echo 'already_published=true' >> "$GITHUB_OUTPUT"
           echo "### $TAG is already published and verified" >> "$GITHUB_STEP_SUMMARY"
           echo 'The official APK and its checksum match. This run will not rebuild, re-sign, or replace the release.' >> "$GITHUB_STEP_SUMMARY"
-  signed-apk:
-    needs: preflight
-    if: github.repository == 'etocs/tvbox' && github.ref == 'refs/heads/release/v1.4.0' && needs.preflight.outputs.already_published == 'false'
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Verify official signing configuration exists
-        env:
-          KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [ -z "$KEYSTORE" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Official signing secrets are missing (RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD or RELEASE_KEY_PASSWORD)."
-            exit 1
-          fi
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-33 build-tools;33.0.2'
-          log-accepted-android-sdk-licenses: 'false'
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Build and verify the release APK
-        env:
-          KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          SIGNING_ALIAS: ${{ vars.RELEASE_KEY_ALIAS }}
-        run: |
-          set -euo pipefail
-          umask 077
-          export ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS="${SIGNING_ALIAS:-TVBoxOSC}"
-          export ORG_GRADLE_PROJECT_RELEASE_STORE_FILE="$(mktemp "$RUNNER_TEMP/tvbox-release.XXXXXX")"
-          trap 'rm -f -- "$ORG_GRADLE_PROJECT_RELEASE_STORE_FILE"' EXIT
-          printf '%s' "$KEYSTORE" | base64 -d > "$ORG_GRADLE_PROJECT_RELEASE_STORE_FILE"
-          unset KEYSTORE
-          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-          bash ./gradlew --no-daemon :app:assembleJavaRelease
-          mkdir -p dist
-          cp app/build/outputs/apk/java/release/TVBox_release-java.apk dist/TVBox-1.4.0-arm-release.apk
-          apk=dist/TVBox-1.4.0-arm-release.apk
-          "$ANDROID_HOME/build-tools/33.0.2/aapt" dump badging "$apk" > "$RUNNER_TEMP/tvbox-badging.txt"
-          grep -q "name='com.github.tvbox.osc'.*versionCode='7'.*versionName='1.4.0'" "$RUNNER_TEMP/tvbox-badging.txt"
-          "$ANDROID_HOME/build-tools/33.0.2/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/tvbox-signature.txt"
-          grep -q '^Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/tvbox-signature.txt"
-          if grep -iE '^Signer #1 certificate DN:.*(Android Debug|TVBox QA)' "$RUNNER_TEMP/tvbox-signature.txt"; then
-            echo "::error::Debug or QA certificate cannot be published."
-            exit 1
-          fi
-          cd dist
-          sha256sum TVBox-1.4.0-arm-release.apk > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tvbox-1.4.0-official
-          path: dist/
-          if-no-files-found: error
-          retention-days: 7
-  publish:
-    needs: signed-apk
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: tvbox-1.4.0-official
-          path: dist
-      - name: Publish the APK and checksum from the merged source
-        env:
-          GH_TOKEN: ${{ github.token }}
-        working-directory: dist
-        run: |
-          set -euo pipefail
-          sha256sum -c SHA256SUMS.txt
-          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)
-          case "$status" in identical|ahead) ;; *) echo 'Release source is not an ancestor of main'; exit 1;; esac
-          if gh release view v1.4.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo 'v1.4.0 exists; refusing to overwrite published assets.'
-            exit 1
-          fi
-          gh release create v1.4.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title 'TVBox 1.4.0' --notes '新增电视端主动连接 Cloudflare Worker 的异地管理；上线需自行配置 Cloudflare 域名、Access 和设备令牌。应用内支持查看状态并触发已启用的找源。此版本已经过代码检查、自动化测试和本地 Worker 运行时验证，未在真实 Cloudflare 域名上联调。' \
-            TVBox-1.4.0-arm-release.apk SHA256SUMS.txt

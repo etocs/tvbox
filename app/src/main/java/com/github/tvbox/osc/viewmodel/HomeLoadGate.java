@@ -5,15 +5,28 @@ final class HomeLoadGate {
     private int active;
     private boolean applied;
     private boolean usable;
+    private HomeDiagnostics.Attempt attempt;
     synchronized int begin() {
+        attempt = null;
         applied = false;
         usable = false;
         return ++active;
     }
-    synchronized boolean complete(int request, boolean available) {
+    synchronized void observe(int request, String name, boolean cached) {
+        if (request == active && !applied)
+            attempt = new HomeDiagnostics.Attempt(name, cached, System.nanoTime());
+    }
+    boolean complete(int request, boolean available) {
+        return complete(request, available, HomeDiagnostics.Problem.NO_DATA);
+    }
+    synchronized boolean complete(int request, boolean available, HomeDiagnostics.Problem failure) {
         if (request != active || applied) return false;
         applied = true;
         usable = available;
+        if (attempt != null) {
+            attempt.finish(available, failure, System.nanoTime());
+            attempt = null;
+        }
         return true;
     }
     synchronized boolean current(int request) {

@@ -56,7 +56,6 @@ import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 import org.json.JSONObject;
 
-import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
@@ -67,7 +66,6 @@ import java.util.List;
  * @description:
  */
 public class UserFragment extends BaseLazyFragment implements View.OnClickListener {
-    private static WeakReference<UserFragment> activeInstance;
 
     private LinearLayout tvLive;
     private LinearLayout tvSearch;
@@ -77,9 +75,9 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     private LinearLayout tvCollect;
     private LinearLayout tvPush;
     private LinearLayout tvCache;
-    public static HomeHotVodAdapter homeHotVodAdapter;
+    private HomeHotVodAdapter homeHotVodAdapter;
     private List<Movie.Video> homeSourceRec;
-    public static TvRecyclerView tvHotList;
+    private TvRecyclerView tvHotList;
     private volatile boolean doubanLoading = false;
     private SourceViewModel sourceViewModel;
 
@@ -269,7 +267,6 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             }
         });
         tvHotList.setAdapter(homeHotVodAdapter);
-        activeInstance = new WeakReference<>(this);
 
         initHomeHotVod();
         sourceViewModel.actionResult.observe(this, new Observer<JSONObject>() {
@@ -334,6 +331,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
             }
             String doubanUrl = "https://movie.douban.com/j/new_search_subjects?sort=U&range=0,10&tags=&playable=1&start=0&year_range=" + year + "," + year;
             OkGo.<String>get(doubanUrl)
+                    .tag(this)
                     .headers("User-Agent", UA.randomOne())
                     .execute(new AbsCallback<String>() {
                         @Override
@@ -376,7 +374,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         mActivity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (isAdded()) action.run();
+                if (isAdded() && isViewCreated) action.run();
             }
         });
     }
@@ -411,17 +409,25 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
 
     public void applySourceRecommendations(List<Movie.Video> videos) {
         homeSourceRec = videos;
-        if (activeInstance != null && activeInstance.get() == this && tvHotList != null
-                && homeHotVodAdapter != null) showVideos(videos);
+        if (!isViewCreated || tvHotList == null || homeHotVodAdapter == null) return;
+        // Posters can arrive after the fallback list. Update its origin and layout with the data.
+        style = ImgUtil.initStyle();
+        homeHotVodAdapter.useSiteRecommendations(style);
+        RecyclerView.LayoutManager layout = tvHotList.getLayoutManager();
+        if (style != null && layout instanceof androidx.recyclerview.widget.GridLayoutManager) {
+            ((androidx.recyclerview.widget.GridLayoutManager) layout).setSpanCount(ImgUtil.spanCountByStyle(style, 5));
+        }
+        showVideos(videos);
     }
 
-    public static void updateHomeRecommendations(List<Movie.Video> videos) {
-        UserFragment fragment = activeInstance == null ? null : activeInstance.get();
-        if (fragment != null) {
-            fragment.showVideos(videos);
-        } else if (homeHotVodAdapter != null) {
-            homeHotVodAdapter.setNewData(videos == null ? new ArrayList<Movie.Video>() : videos);
-        }
+    public boolean scrollToTop() {
+        if (!isViewCreated || tvHotList == null || !tvHotList.canScrollVertically(-1)) return false;
+        tvHotList.scrollToPosition(0);
+        return true;
+    }
+
+    public void refreshDeleteState() {
+        if (isViewCreated && homeHotVodAdapter != null) homeHotVodAdapter.notifyDataSetChanged();
     }
 
     private ArrayList<Movie.Video> loadHots(String json) {
@@ -493,9 +499,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
     @Override
     public void onDestroy() {
         super.onDestroy();
-        if (activeInstance != null && activeInstance.get() == this) {
-            activeInstance = null;
-        }
+        OkGo.getInstance().cancelTag(this);
         EventBus.getDefault().unregister(this);
     }
 }
