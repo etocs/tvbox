@@ -71,7 +71,7 @@ public final class RemoteAdminServer extends NanoHTTPD {
             return response(Response.Status.FORBIDDEN, "text/plain", "Wait 30 seconds before requesting again");
         }
         if (!actions.refreshSources()) {
-            return response(Response.Status.FORBIDDEN, "text/plain", "Enable source discovery on the TV first");
+            return response(Response.Status.FORBIDDEN, "text/plain", "Allow remote refresh on the TV and enable the default subscription first");
         }
         refreshed = true;
         lastRefresh = now;
@@ -91,7 +91,7 @@ public final class RemoteAdminServer extends NanoHTTPD {
             + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             + "<title>TVBox 远程管理</title><h1>TVBox 远程管理</h1>"
             + "<label>电视上显示的配对码 <input id='key' type='password' autocomplete='off' maxlength='48'></label>"
-            + "<p><button id='status'>查看状态</button> <button id='refresh'>刷新已启用的找源</button></p>"
+            + "<p><button id='status'>查看状态</button> <button id='refresh'>检查默认订阅</button></p>"
             + "<pre id='out' aria-live='polite'></pre><script>"
             + "const el=id=>document.getElementById(id);"
             + "async function req(path,method){try{const r=await fetch(path,{method,redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+el('key').value.trim()}});"

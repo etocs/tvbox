@@ -1,81 +1,68 @@
 package com.github.tvbox.osc.finder;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
 
 import com.github.tvbox.osc.bean.ConfigBean;
-import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.util.ConfigManager;
 import com.github.tvbox.osc.util.LOG;
 
-import org.greenrobot.eventbus.EventBus;
-
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 
-/**
- * 「自动找源」的调度中枢：<b>启动即用本地，后台定时刷新，直到通了为止</b>。
- *
- * <p>时序（对应需求「每次打开 app 时查找/验证/保存；GitHub 不通就先用本地，
- * 后台定时再试」）：
- * <ol>
- *     <li>{@link #start()} 被 {@code App.onCreate} 调用 → 读本地缓存，
- *         立刻把可用源暴露出去（<b>零网络</b>，冷启动不卡）</li>
- *     <li>按下面的策略把一次「发现 + 验证 + 保存」排进后台线程</li>
- * </ol>
- *
- * <p>调度策略（可用 {@code SourceCache} 里的记录跨进程重启生效）：
- * <table border="1">
- *     <tr><th>情况</th><th>下次刷新</th></tr>
- *     <tr><td>还没缓存 / 从没试过</td><td>立即</td></tr>
- *     <tr><td>上次成功</td><td>1 小时后</td></tr>
- *     <tr><td>上次失败（GitHub 不通、网络断）</td><td>15 分钟后再试，直到成功</td></tr>
- *     <tr><td>缓存太旧（&gt;24h）</td><td>不再等待，立即刷新</td></tr>
- * </table>
- *
- * <p>刷新失败时<b>不会清掉旧缓存</b>——这是「不通时先用本地」的关键，
- * 否则一次网络抖动就会让 App 变成没有任何源可用。
- */
+/** 自动检查内置目录；站外扩展搜索与合并只由本机用户发起。 */
 public final class AutoSourceManager {
-
-    /** 正常刷新间隔：1 小时。 */
     public static final long REFRESH_INTERVAL_MS = 60L * 60L * 1000L;
-
-    /** 失败后的重试间隔：15 分钟（直到通了为止）。 */
     public static final long RETRY_INTERVAL_MS = 15L * 60L * 1000L;
-
-    /** 缓存超过这个时长就不等间隔了，直接刷新。 */
-    public static final long STALE_INTERVAL_MS = 24L * 60L * 60L * 1000L;
-
-    /** 一个源验证通过后，多久可以「不重新验证也先用着」。 */
-    public static final long TRUST_INTERVAL_MS = 6L * 60L * 60L * 1000L;
-
     private static volatile AutoSourceManager sInstance;
 
+    /** 首次安装才使用新默认值；旧版本未配置、已显式开关或恢复的用户不被重置。 */
+    public static boolean initializeFirstInstall(Context context) {
+        SharedPreferences prefs = StarterDiscovery.preferences(context);
+        if (prefs.contains(StarterDiscovery.ENABLED)) return false;
+        try {
+            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            return StarterDiscovery.initialize(prefs, info.firstInstallTime, info.lastUpdateTime);
+        } catch (PackageManager.NameNotFoundException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
     public static boolean isDiscoveryEnabled(Context context) {
-        return context.getSharedPreferences("source_discovery", Context.MODE_PRIVATE)
-                .getBoolean("enabled", false);
+        return StarterDiscovery.enabled(StarterDiscovery.preferences(context));
     }
 
     public static void setDiscoveryEnabled(Context context, boolean enabled) {
-        context.getSharedPreferences("source_discovery", Context.MODE_PRIVATE)
-                .edit().putBoolean("enabled", enabled).apply();
-        AutoSourceManager manager = get(context);
-        if (enabled) manager.start();
-        else manager.stop();
+        get(context).starter.setEnabled(enabled);
     }
 
+    public static boolean isRemoteRefreshAllowed(Context context) {
+        return StarterDiscovery.remoteAllowed(StarterDiscovery.preferences(context));
+    }
+
+    public static void setRemoteRefreshAllowed(Context context, boolean allowed) {
+        get(context).starter.setRemoteAllowed(allowed);
+    }
+
+    public static boolean hasStarterSubscription() {
+        return StarterDiscovery.subscribed();
+    }
+
+    public boolean canRefreshRemotely() {
+        return isRemoteRefreshAllowed(appContext) && StarterDiscovery.subscribed();
+    }
+
+    public synchronized boolean requestRemoteRefresh() {
+        return !manualPending && !refreshing && starter.requestRemote();
+    }
 
     /** 对外状态快照（不可变）。 */
     public static final class State {
@@ -148,7 +135,7 @@ public final class AutoSourceManager {
             }
             if (usableCount <= 0) {
                 if (!attempted) {
-                    return "还没有可用源，正在准备自动找源…";
+                    return "暂无验证结果。可选择「手动扩展找源」";
                 }
                 return "暂时没有可用源" + (lastError == null ? "" : "：" + lastError);
             }
@@ -157,7 +144,7 @@ public final class AutoSourceManager {
                 sb.append("，上次验证 ").append(ago(lastCheckedAt));
             }
             if (attempted && !lastAttemptOk) {
-                sb.append("；上次联网刷新失败，正在后台重试")
+                sb.append("；上次检查失败，保留原结果")
                         .append(lastError == null ? "" : "（" + lastError + "）");
             }
             return sb.toString();
@@ -185,29 +172,34 @@ public final class AutoSourceManager {
 
     private final Context appContext;
     private final SourceCache cache;
-    private final SourceFinder finder;
+    private final StarterDiscovery starter;
+    private volatile SourceFinder finder;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
 
-    private volatile ScheduledExecutorService scheduler;
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(
+            new ThreadFactory() {
+                @Override public Thread newThread(Runnable job) {
+                    Thread t = new Thread(job, "auto-source");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
     private volatile boolean refreshing;
-    /**
-     * 是否已经排过调度任务。
-     *
-     * <p>{@link #start()} 会被 {@code App.onCreate} 和 {@code FinderActivity.onResume} 各调一次；
-     * 首次安装时缓存为空，{@link #nextDelayMs()} 两次都返回 0，于是会排出两轮完整的
-     * 发现流程——每轮都要扫 GitHub 仓库、发上百个请求，白烧一次未认证 API 配额。
-     * 所以这里做幂等保护。
-     */
-    private volatile boolean started;
+    private boolean manualPending;
     private volatile String stage;
     private volatile SourceFinder.Report lastReport;
-    private volatile boolean pendingRefresh;
 
     private AutoSourceManager(Context context) {
         this.appContext = context.getApplicationContext();
         this.cache = new SourceCache(appContext);
-        this.finder = new SourceFinder(appContext);
+        this.starter = new StarterDiscovery(StarterDiscovery.preferences(appContext),
+                scheduler, this::notifyState, StarterDiscovery::subscribed);
+    }
+
+    private synchronized SourceFinder finder() {
+        if (finder == null) finder = new SourceFinder(appContext);
+        return finder;
     }
 
     public static AutoSourceManager get(Context context) {
@@ -221,54 +213,9 @@ public final class AutoSourceManager {
         return sInstance;
     }
 
-    // ---------------- 生命周期 ----------------
-
-    /**
-     * 由 {@code App.onCreate} 调用：立刻暴露本地缓存，并按策略排一次后台刷新。
-     *
-     * <p>幂等：重复调用只会刷新一次 UI 状态，不会重复排刷新任务。
-     */
-    public void start() {
-        List<Finding> cached = cache.usable();
-        syncConfigs(cache.load());
-        LOG.i("自动找源启动：本地可用源 " + cached.size() + " 个"
-                + (cache.hasAttempted()
-                ? ("，上次尝试 " + (cache.lastAttemptOk() ? "成功" : "失败")
-                + "，连续失败 " + cache.failStreak() + " 次") : "，从未尝试"));
-        notifyState();
-        synchronized (this) {
-            if (started) {
-                LOG.i("自动找源已在调度中，跳过重复启动");
-                return;
-            }
-            started = true;
-        }
-        ensureScheduler();
-        long delay = nextDelayMs();
-        LOG.i("下次自动找源：" + (delay <= 0 ? "立即" : (delay / 1000) + "s 后"));
-        scheduleRefresh(delay);
-        // 立刻要联网刷新时不必抢跑（刷新成功后本来就会合并）；只有还要等很久、
-        // 而合并源又不存在时，才先用缓存里的可用源生成一份
-        if (delay > 0 && !cached.isEmpty() && !hasMergedSource()) {
-            scheduler.execute(new Runnable() {
-                @Override
-                public void run() {
-                    autoMergeToLocal();
-                }
-            });
-        }
-    }
-
-    public void stop() {
-        ScheduledExecutorService s = scheduler;
-        if (s != null) {
-            s.shutdownNow();
-            scheduler = null;
-        }
-        synchronized (this) {
-            started = false;
-        }
-    }
+    /** 多次打开找源页只保留一个定时任务，不读写用户配置、不阻塞首页。 */
+    public void start() { starter.start(); }
+    public void stop() { starter.stop(); }
 
     // ---------------- 读取 ----------------
 
@@ -281,9 +228,19 @@ public final class AutoSourceManager {
         return cached;
     }
 
-    /** 全部缓存的验证结果（含不可用）。 */
+    /** 默认订阅的探测结果与手动扩展的源分开保存，不参与手动配置的合并。 */
     public List<Finding> allCached() {
-        return cache.load();
+        List<Finding> results = new ArrayList<>(cache.load());
+        long success = starter.lastSuccess();
+        if (success > 0 && StarterDiscovery.subscribed()) {
+            Finding local = Finding.of(StarterCatalog.NAME, StarterCatalog.CONFIG_URL, Finding.ORIGIN_LOCAL, null);
+            local.setUsable(true);
+            local.setCheckedAt(success);
+            local.setSiteCount(1);
+            local.setVerifiedSites(1);
+            results.add(0, local);
+        }
+        return results;
     }
 
     /** 最近一次完整的发现结果；还没跑过时为 null。 */
@@ -296,34 +253,42 @@ public final class AutoSourceManager {
     }
 
     public SourceIndex index() {
-        return finder.index();
+        return finder().index();
     }
 
     public State state() {
-        List<Finding> usable = cache.usable();
-        return new State(refreshing, stage, usable.size(), cache.savedAt(),
-                cache.lastAttemptAt(), cache.lastAttemptOk(), cache.hasAttempted(),
-                cache.failStreak(), cache.lastError());
+        int count = 0;
+        for (Finding f : allCached()) if (f.isUsable()) count++;
+        boolean checking = starter.isRunning();
+        boolean latest = starter.lastAttempt() > cache.lastAttemptAt() && StarterDiscovery.subscribed();
+        boolean ok = latest ? starter.lastSuccess() == starter.lastAttempt() : cache.lastAttemptOk();
+        return new State(refreshing || checking, checking ? "正在检查默认订阅…" : stage, count,
+                latest ? starter.lastSuccess() : cache.savedAt(),
+                latest ? starter.lastAttempt() : cache.lastAttemptAt(), ok, latest || cache.hasAttempted(),
+                latest ? (ok ? 0 : 1) : cache.failStreak(),
+                latest ? (ok ? null : "默认订阅暂时无法连接") : cache.lastError());
     }
 
-    // ---------------- 刷新 ----------------
-
-    /** 后台刷新（非阻塞）。 */
-    public void refreshAsync(boolean includeGithub) {
-        cache.setIncludeGithub(includeGithub);
-        synchronized (this) {
-            if (refreshing) {
-                pendingRefresh = true;
-                return;
+    /** 本机手动扩展找源是一次性操作，绝不将其排成后台定时扫描。 */
+    public synchronized void refreshAsync(boolean includeGithub) {
+        if (manualPending || refreshing) return;
+        manualPending = true;
+        scheduler.execute(() -> {
+            try {
+                refreshSync(includeGithub);
+                if (cache.lastAttemptOk()) autoMergeToLocal();
+            } catch (Throwable failure) {
+                cache.markAttempt(false, failure.getClass().getSimpleName());
+                notifyState();
+            } finally {
+                synchronized (this) { manualPending = false; }
             }
-        }
-        ensureScheduler();
-        scheduleRefresh(0L);
+        });
     }
 
     /** 同步刷新（阻塞，自己找后台线程调用）。 */
     public SourceFinder.Report refreshSync(boolean includeGithub) {
-        finder.reloadIndex();
+        finder().reloadIndex();
         cache.setIncludeGithub(includeGithub);
         return doRefresh(includeGithub);
     }
@@ -337,11 +302,10 @@ public final class AutoSourceManager {
      */
     public void verifyAndSaveAsync(final String url, final String name,
                                    final VerifyCallback callback) {
-        ensureScheduler();
         scheduler.execute(new Runnable() {
             @Override
             public void run() {
-                final Finding finding = finder.verify(url, name, Finding.ORIGIN_MANUAL);
+                final Finding finding = finder().verify(url, name, Finding.ORIGIN_MANUAL);
                 if (finding.isUsable()) {
                     cache.upsert(finding);
                     syncConfigs(cache.load());
@@ -388,7 +352,6 @@ public final class AutoSourceManager {
      * 跑在调度线程上，和自动找源串行，不会读到写了一半的缓存。
      */
     public void mergeToLocalAsync(final MergeCallback callback) {
-        ensureScheduler();
         scheduler.execute(new Runnable() {
             @Override
             public void run() {
@@ -484,80 +447,6 @@ public final class AutoSourceManager {
         listeners.remove(listener);
     }
 
-    // ---------------- 内部：调度 ----------------
-
-    private void ensureScheduler() {
-        if (scheduler == null) {
-            synchronized (this) {
-                if (scheduler == null) {
-                    scheduler = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
-                        @Override
-                        public Thread newThread(Runnable r) {
-                            Thread t = new Thread(r, "auto-source");
-                            t.setDaemon(true);
-                            return t;
-                        }
-                    });
-                }
-            }
-        }
-    }
-
-    private void scheduleRefresh(long delayMs) {
-        ScheduledExecutorService s = scheduler;
-        if (s == null) {
-            return;
-        }
-        s.schedule(new Runnable() {
-            @Override
-            public void run() {
-                runCycle();
-            }
-        }, Math.max(0L, delayMs), TimeUnit.MILLISECONDS);
-    }
-
-    /** 一次刷新 + 决定下次什么时候再来。 */
-    private void runCycle() {
-        finder.reloadIndex();
-        boolean includeGithub = cache.includeGithub();
-        try {
-            doRefresh(includeGithub);
-            if (cache.lastAttemptOk()) {
-                autoMergeToLocal();
-            }
-        } catch (Throwable t) {
-            LOG.e("自动找源异常", t);
-            cache.markAttempt(false, t.getClass().getSimpleName() + ": " + t.getMessage());
-            notifyState();
-        }
-        if (pendingRefresh) {
-            pendingRefresh = false;
-            scheduleRefresh(0L);
-            return;
-        }
-        if (isDiscoveryEnabled(appContext)) scheduleRefresh(nextDelayMs());
-    }
-
-    /**
-     * 下次刷新延迟。
-     *
-     * <p>失败要「快速重试直到通了」，成功就回到正常间隔；
-     * 缓存太旧则不再等待。
-     */
-    long nextDelayMs() {
-        long now = System.currentTimeMillis();
-        if (!cache.hasAttempted()) {
-            return 0L;
-        }
-        long savedAt = cache.savedAt();
-        if (savedAt > 0 && now - savedAt > STALE_INTERVAL_MS) {
-            return 0L;
-        }
-        long base = cache.lastAttemptOk() ? REFRESH_INTERVAL_MS : RETRY_INTERVAL_MS;
-        long due = cache.lastAttemptAt() + base;
-        return Math.max(0L, due - now);
-    }
-
     // ---------------- 内部：执行 ----------------
 
     private SourceFinder.Report doRefresh(boolean includeGithub) {
@@ -569,7 +458,7 @@ public final class AutoSourceManager {
         }
         notifyState();
         try {
-            SourceFinder.Report report = finder.discover(includeGithub, new SourceFinder.Listener() {
+            SourceFinder.Report report = finder().discover(includeGithub, new SourceFinder.Listener() {
                 @Override
                 public void onStage(String message) {
                     stage = message;
@@ -622,7 +511,6 @@ public final class AutoSourceManager {
 
     /** Discovered raw configurations are visible in Finder, but not loaded as a home source. */
     private void syncConfigs(List<Finding> findings) {
-        purgeRemovedBuiltInConfigs();
         if (findings == null || findings.isEmpty()) return;
         List<ConfigBean> configs = ConfigManager.getConfigs();
         boolean changed = false;
@@ -637,27 +525,6 @@ public final class AutoSourceManager {
             changed = true;
         }
         if (changed) ConfigManager.saveConfigs(configs);
-    }
-
-    /**
-     * 随包内置源已移除（source_index.json 的 local 已清空、assets 配置已删除），
-     * 老版本升级后配置列表里可能还残留 assets:// 条目，这里顺手清掉。
-     * 当前主页配置恰好是被清的内置源时，由 {@link #selectConfigToApply} 重新挑选。
-     */
-    private static void purgeRemovedBuiltInConfigs() {
-        List<ConfigBean> configs = ConfigManager.getConfigs();
-        boolean changed = false;
-        for (int i = configs.size() - 1; i >= 0; i--) {
-            ConfigBean bean = configs.get(i);
-            if (bean != null && bean.apiUrl != null && bean.apiUrl.trim().startsWith("assets://")) {
-                configs.remove(i);
-                changed = true;
-            }
-        }
-        if (changed) {
-            ConfigManager.saveConfigs(configs);
-            LOG.i("已清理随包内置源残留的配置项");
-        }
     }
 
     static ConfigBean selectConfigToApply(List<ConfigBean> configs,
@@ -692,6 +559,7 @@ public final class AutoSourceManager {
     }
 
     private void notifyState() {
+        if (listeners.isEmpty()) return;
         final State snapshot = state();
         main.post(new Runnable() {
             @Override
@@ -707,10 +575,9 @@ public final class AutoSourceManager {
         });
     }
 
-    /** 供 UI 展示：当前策略的可读描述。 */
-    public static String describePolicy() {
-        return "启动即用本地缓存；每 " + (REFRESH_INTERVAL_MS / 60000) + " 分钟联网刷新一次；"
-                + "失败后每 " + (RETRY_INTERVAL_MS / 60000) + " 分钟重试，直到恢复；"
-                + "找源成功后自动合并为「本地合并源」";
+    public static String describePolicy(Context context) {
+        return (isDiscoveryEnabled(context)
+                ? "后台每小时检查默认订阅，失败 15 分钟后重试。" : "后台找源已关闭。")
+                + "手动扩展才搜索站外索引并合并纯数据源。";
     }
 }

@@ -366,7 +366,7 @@ public final class WorkerRemoteController {
                 AutoSourceManager manager=AutoSourceManager.get(context);
                 AutoSourceManager.State state=manager.state();
                 JSONObject data=new JSONObject().put("version",BuildConfig.VERSION_NAME)
-                        .put("enabled",AutoSourceManager.isDiscoveryEnabled(context))
+                        .put("enabled",manager.canRefreshRemotely())
                         .put("refreshing",state.isRefreshing()).put("sources",state.getUsableCount());
                 JSONObject response=request(managed?"/v2/device/poll":"/v1/device/poll",data);
                 if (response==null || active!=this) return;
@@ -393,10 +393,8 @@ public final class WorkerRemoteController {
                 MAIN.post(() -> {
                     try {
                         if (active==this && android.os.SystemClock.elapsedRealtime() < deadline
-                                && "refresh_sources".equals(command.optString("action"))
-                                && AutoSourceManager.isDiscoveryEnabled(context)) {
-                            manager.refreshAsync(true);
-                            accepted.set(true);
+                                && "refresh_sources".equals(command.optString("action"))) {
+                            accepted.set(manager.requestRemoteRefresh());
                         }
                     } finally { queued.countDown(); }
                 });

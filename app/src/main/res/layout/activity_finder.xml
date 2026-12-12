@@ -56,7 +56,7 @@
             android:clickable="true"
             android:focusable="true"
             android:padding="@dimen/vs_12"
-            android:text="立即刷新"
+            android:text="手动扩展找源"
             android:textColor="@android:color/white"
             android:textSize="@dimen/ts_20" />
     </LinearLayout>

@@ -1,6 +1,7 @@
 package com.github.tvbox.osc.util;
 
 import com.github.tvbox.osc.bean.ConfigBean;
+import com.github.tvbox.osc.finder.StarterCatalog;
 import com.orhanobut.hawk.Hawk;
 
 import java.util.ArrayList;
@@ -15,7 +16,7 @@ import java.util.List;
  * 因此统一由 {@link #syncLegacyApiUrl()} 单向同步过去。
  *
  * <p>配置来源包括「视频源自动获取」（finder 包）同步的可用配置、手动填写，
- * 以及自动合并生成的本地合并源。随包内置源已移除。
+ * 自动合并生成的本地合并源和首次安装时的开放电影订阅。
  */
 public class ConfigManager {
 
@@ -45,24 +46,25 @@ public class ConfigManager {
      * <p>规则：优先用主页配置；没有主页配置时用第一条启用配置。
      */
     private static void syncLegacyApiUrl() {
-        String api = "";
-        String homeId = getHomeConfigId();
-        List<ConfigBean> configs = getConfigs();
-        if (!homeId.isEmpty()) {
-            for (ConfigBean cb : configs) {
-                if (cb != null && homeId.equals(cb.id)) {
-                    api = cb.apiUrl == null ? "" : cb.apiUrl.trim();
-                    break;
-                }
-            }
-        }
-        if (api.isEmpty()) {
-            List<ConfigBean> enabled = getEnabledConfigs();
-            if (!enabled.isEmpty()) {
-                api = enabled.get(0).apiUrl == null ? "" : enabled.get(0).apiUrl.trim();
-            }
-        }
-        Hawk.put(HawkConfig.API_URL, api);
+        List<ConfigBean> enabled = getEnabledConfigs();
+        Hawk.put(HawkConfig.API_URL, enabled.isEmpty() ? "" : enabled.get(0).apiUrl.trim());
+    }
+
+    /** Only called by the first-install gate. A saved empty list is an explicit choice. */
+    public static void installStarterIfEmpty() {
+        if (Hawk.contains(KEY_CONFIG_LIST) || Hawk.contains(KEY_HOME_CONFIG_ID)
+                || Hawk.contains(HawkConfig.API_URL) || Hawk.contains(HawkConfig.HOME_API)
+                || Hawk.contains(HawkConfig.LIVE_API_URL) || Hawk.contains(HawkConfig.EPG_URL)) return;
+        addStarter();
+    }
+
+    /** Also available on demand after deletion or an upgrade. Never replace an existing home. */
+    public static void addStarter() {
+        if (findConfigByUrl(StarterCatalog.CONFIG_URL) != null) return;
+        ConfigBean starter = new ConfigBean(StarterCatalog.NAME, StarterCatalog.CONFIG_URL);
+        boolean first = getEnabledConfigs().isEmpty();
+        addConfig(starter);
+        if (first) setHomeConfigId(starter.id);
     }
 
     // ---------------- 增删改查 ----------------
@@ -151,13 +153,16 @@ public class ConfigManager {
      * <p>只保留 apiUrl 非空的条目——地址为空没法用。
      */
     public static List<ConfigBean> getEnabledConfigs() {
+        return enabledConfigs(getConfigs(), getHomeConfigId());
+    }
+
+    static List<ConfigBean> enabledConfigs(List<ConfigBean> configs, String homeId) {
         List<ConfigBean> out = new ArrayList<>();
-        for (ConfigBean cb : getConfigs()) {
+        for (ConfigBean cb : configs) {
             if (cb != null && cb.enabled && cb.apiUrl != null && !cb.apiUrl.trim().isEmpty()) {
                 out.add(cb);
             }
         }
-        String homeId = getHomeConfigId();
         if (!homeId.isEmpty()) {
             for (int i = 0; i < out.size(); i++) {
                 if (homeId.equals(out.get(i).id)) {
@@ -199,7 +204,8 @@ public class ConfigManager {
 
     /** 主页配置对象；未设置时返回 null。 */
     public static ConfigBean getHomeConfig() {
-        return getConfig(getHomeConfigId());
+        ConfigBean home = getConfig(getHomeConfigId());
+        return home != null && home.enabled ? home : null;
     }
 
     // ---------------- 迁移 ----------------

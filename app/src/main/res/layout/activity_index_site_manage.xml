@@ -55,7 +55,7 @@
             android:clickable="true"
             android:focusable="true"
             android:padding="@dimen/vs_12"
-            android:text="立即刷新"
+            android:text="手动扩展找源"
             android:textColor="@android:color/white"
             android:textSize="@dimen/ts_20" />
 
@@ -86,7 +86,7 @@
         android:layout_height="wrap_content"
         android:gravity="center"
         android:padding="@dimen/vs_10"
-        android:text="索引站仅提供仓库搜索结果；停用后自动回退 GitHub 搜索"
+        android:text="索引站只用于手动扩展找源，后台不会访问这些地址"
         android:textColor="@color/color_FFFFFF_70"
         android:textSize="@dimen/ts_18" />
 </LinearLayout>

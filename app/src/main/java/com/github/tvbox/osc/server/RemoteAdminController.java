@@ -24,7 +24,7 @@ public final class RemoteAdminController {
             return;
         }
         new AlertDialog.Builder(activity).setTitle("远程管理")
-                .setMessage("开启一小时配对会话。仅允许查看状态和刷新已启用的找源。请通过受 Cloudflare Access 保护的域名访问，不要公开配对码。")
+                .setMessage("开启一小时配对会话。仅允许查看状态；刷新默认订阅需在「后台自动找源」单独授权。请通过受 Cloudflare Access 保护的域名访问，不要公开配对码。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("开启", (dialog, which) -> start(activity)).show();
     }
@@ -37,13 +37,11 @@ public final class RemoteAdminController {
             @Override public String statusJson() {
                 AutoSourceManager.State state = manager.state();
                 return "{\"version\":\"" + BuildConfig.VERSION_NAME + "\",\"discoveryEnabled\":"
-                        + AutoSourceManager.isDiscoveryEnabled(context) + ",\"refreshing\":"
+                        + manager.canRefreshRemotely() + ",\"refreshing\":"
                         + state.isRefreshing() + ",\"sourceCount\":" + state.getUsableCount() + "}";
             }
             @Override public boolean refreshSources() {
-                if (!AutoSourceManager.isDiscoveryEnabled(context)) return false;
-                MAIN.post(() -> { if (AutoSourceManager.isDiscoveryEnabled(context)) manager.refreshAsync(true); });
-                return true;
+                return manager.requestRemoteRefresh();
             }
         });
         try {
