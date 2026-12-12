@@ -1,0 +1,12 @@
+name = "tvbox-managed"
+main = "worker.mjs"
+compatibility_date = "2026-06-01"
+workers_dev = false
+preview_urls = false
+
+routes = [{ pattern = "tvbox.2020109.xyz", custom_domain = true }]
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+# Add D1 binding TVBOX_DB in this Worker before deployment (see docs).

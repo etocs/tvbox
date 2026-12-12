@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS managed_devices(
+  device TEXT PRIMARY KEY, code TEXT UNIQUE, session TEXT UNIQUE,
+  join_until INTEGER NOT NULL, expires INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0,
+  version TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 0,
+  refreshing INTEGER NOT NULL DEFAULT 0, sources INTEGER NOT NULL DEFAULT 0,
+  cmd TEXT, cmd_until INTEGER NOT NULL DEFAULT 0, outcome TEXT
+);
+CREATE INDEX IF NOT EXISTS managed_expiry ON managed_devices(expires);
+CREATE TABLE IF NOT EXISTS managed_rate(
+  slot TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL
+);

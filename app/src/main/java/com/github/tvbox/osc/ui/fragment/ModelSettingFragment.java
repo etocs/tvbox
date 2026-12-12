@@ -218,8 +218,9 @@ public class ModelSettingFragment extends BaseLazyFragment {
                         .setPositiveButton("知道了", null).show());
         findViewById(R.id.llRemoteAdmin).setOnClickListener(v ->
                 new androidx.appcompat.app.AlertDialog.Builder(mActivity).setTitle("远程管理")
-                        .setItems(new String[]{"Cloudflare 异地管理", "本机 Tunnel 管理页"}, (dialog, which) -> {
-                            if (which == 0) com.github.tvbox.osc.server.WorkerRemoteController.show(mActivity);
+                        .setItems(new String[]{"统一网页配对", "自建 Cloudflare（高级）", "本机 Tunnel 管理页"}, (dialog, which) -> {
+                            if (which == 0) com.github.tvbox.osc.server.WorkerRemoteController.showManaged(mActivity);
+                            else if (which == 1) com.github.tvbox.osc.server.WorkerRemoteController.show(mActivity);
                             else com.github.tvbox.osc.server.RemoteAdminController.show(mActivity);
                         }).show());
         findViewById(R.id.llRemoteAdmin).setOnLongClickListener(v -> {
