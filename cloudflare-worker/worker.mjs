@@ -118,13 +118,13 @@ export async function handle(request,env,{now=Date.now(),verifyAccess=validAcces
   } catch { return bad(503,"temporarily_unavailable"); }
 }
 export default {fetch: (request,env) => handle(request,env)};
-const panel="<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>TVBox 异地管理</title><h1>TVBox 异地管理</h1><p><button id=status>更新网页状态</button> <button id=refresh disabled>刷新找源</button></p><pre aria-live=polite id=result></pre><script src=/panel.js defer></script></html>";
+const panel="<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>TVBox 异地管理</title><h1>TVBox 异地管理</h1><p><button id=status>更新网页状态</button> <button id=refresh disabled>刷新片源</button></p><pre aria-live=polite id=result></pre><script src=/panel.js defer></script></html>";
 const js=`const result=document.getElementById("result"),refresh=document.getElementById("refresh");
 const states={queued:"排队中",dispatched:"已送达盒子",accepted:"盒子已接收刷新请求",rejected:"盒子拒绝刷新",expired:"请求过期"};
 async function status(){try{const response=await fetch("/v1/admin/status");if(!response.ok)throw Error();
 const s=await response.json();refresh.disabled=!s.online||!s.device.enabled;
-result.textContent=(s.online?"盒子在线":"盒子离线")+(s.device?"\\n版本："+s.device.version+"\\n已验证配置数："+s.device.sources+"\\n找源："+(s.device.refreshing?"刷新中":(s.device.enabled?"已启用":"未启用")):"")+(s.command?"\\n上次操作："+states[s.command.state]:"");
+result.textContent=(s.online?"盒子在线":"盒子离线")+(s.device?"\\n版本："+s.device.version+"\\n已验证配置数："+s.device.sources+"\\n网页刷新权限："+(s.device.refreshing?"刷新中":(s.device.enabled?"已启用":"未启用")):"")+(s.command?"\\n上次操作："+states[s.command.state]:"");
 }catch{refresh.disabled=true;result.textContent="无法更新状态，请确认 Access 已登录。";}}
 document.getElementById("status").onclick=status;
-refresh.onclick=async()=>{refresh.disabled=true;try{const r=await fetch("/v1/admin/refresh",{method:"POST",headers:{"X-TVBox-Action":"refresh"}});if(!r.ok)throw Error();await status();}catch{result.textContent="没有排队：盒子离线、未启用找源，或上次操作尚未结束。";}};
+refresh.onclick=async()=>{refresh.disabled=true;try{const r=await fetch("/v1/admin/refresh",{method:"POST",headers:{"X-TVBox-Action":"refresh"}});if(!r.ok)throw Error();await status();}catch{result.textContent="没有排队：盒子离线、未授权网页刷新或未启用订阅，或上次操作尚未结束。";}};
 status();setInterval(status,5000);`;

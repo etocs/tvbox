@@ -25,6 +25,7 @@ import com.github.tvbox.osc.bean.ParseBean;
 import com.github.tvbox.osc.bean.ProxyRule;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.finder.LocalSourceStore;
+import com.github.tvbox.osc.finder.StarterCatalog;
 import com.github.tvbox.osc.finder.SourceFinder;
 import com.github.tvbox.osc.server.ControlManager;
 import com.github.tvbox.osc.util.ContentFilter;
@@ -824,7 +825,8 @@ public class ApiConfig {
         if(live_api_url.isEmpty() || apiUrl.equals(live_api_url)){
             LOG.i("echo-load-config_live");
             initLiveSettings();
-            if(infoJson.has("lives")){
+            if (infoJson.has("lives") && infoJson.get("lives").isJsonArray()
+                    && infoJson.getAsJsonArray("lives").size() > 0) {
                 JsonArray lives_groups=infoJson.get("lives").getAsJsonArray();
                 int live_group_index=getLiveGroupIndex();
                 if(live_group_index>lives_groups.size()-1)live_group_index=0;
@@ -1460,6 +1462,10 @@ public class ApiConfig {
     }
 
     public Spider getCSP(SourceBean sourceBean) {
+        if (StarterCatalog.API.equals(sourceBean.getApi()) && StarterCatalog.KEY.equals(sourceBean.getKey())) {
+            currentPyKey = "";
+            return new StarterCatalog();
+        }
         if (sourceBean.getApi().endsWith(".js") || sourceBean.getApi().contains(".js?")){
             currentPyKey = "";
             return jsLoader.getSpider(sourceBean.getKey(), sourceBean.getApi(), sourceBean.getExt(), sourceBean.getJar());

@@ -7,6 +7,21 @@ on:
 permissions:
   contents: read
 jobs:
+  release-version:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release version for app and Worker changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          python3 -B -m unittest discover -s scripts/ci -p 'test_*.py'
+          python3 scripts/ci/check_version.py "$BASE_SHA" "$HEAD_SHA"
   worker-tests:
     runs-on: ubuntu-24.04
     steps:

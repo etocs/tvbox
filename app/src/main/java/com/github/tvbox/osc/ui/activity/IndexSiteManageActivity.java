@@ -1,7 +1,5 @@
 package com.github.tvbox.osc.ui.activity;
 
-import android.os.Handler;
-import android.os.Looper;
 import android.view.View;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -27,19 +25,10 @@ public class IndexSiteManageActivity extends BaseActivity {
 
     private static final int MAX_INDEX_SITES = 8;
 
-    private final Handler refreshHandler = new Handler(Looper.getMainLooper());
-    private final Runnable refreshRunnable = new Runnable() {
-        @Override
-        public void run() {
-            startRefresh(false);
-        }
-    };
-
     private TvRecyclerView siteList;
     private IndexSiteAdapter adapter;
     private IndexSiteStore store;
     private List<SourceIndex.IndexSite> sites;
-    private boolean refreshPending;
 
     @Override
     protected int getLayoutResID() {
@@ -89,7 +78,8 @@ public class IndexSiteManageActivity extends BaseActivity {
         findViewById(R.id.btnRefreshIndexSites).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                startRefresh(true);
+                AutoSourceManager.get(IndexSiteManageActivity.this).refreshAsync(true);
+                Toast.makeText(IndexSiteManageActivity.this, "正在执行手动扩展找源", Toast.LENGTH_SHORT).show();
             }
         });
     }
@@ -129,7 +119,7 @@ public class IndexSiteManageActivity extends BaseActivity {
                         sites.add(site);
                     }
                 }
-                persistAndRefresh("索引站已保存");
+                persist("索引站已保存");
             }
         }).show();
     }
@@ -144,7 +134,7 @@ public class IndexSiteManageActivity extends BaseActivity {
             @Override
             public void onToggleEnabled() {
                 site.setEnabled(!site.isEnabled());
-                persistAndRefresh(site.isEnabled() ? "索引站已启用" : "索引站已停用");
+                persist(site.isEnabled() ? "索引站已启用" : "索引站已停用");
             }
 
             @Override
@@ -160,7 +150,7 @@ public class IndexSiteManageActivity extends BaseActivity {
             @Override
             public void left() {
                 sites.remove(site);
-                persistAndRefresh("索引站已删除");
+                persist("索引站已删除");
             }
 
             @Override
@@ -182,7 +172,6 @@ public class IndexSiteManageActivity extends BaseActivity {
                 sites.clear();
                 sites.addAll(SourceIndex.fromAssets(IndexSiteManageActivity.this).indexSites());
                 adapter.setNewData(sites);
-                queueRefresh();
                 Toast.makeText(IndexSiteManageActivity.this,
                         "已恢复默认索引站", Toast.LENGTH_SHORT).show();
             }
@@ -197,11 +186,10 @@ public class IndexSiteManageActivity extends BaseActivity {
         }).show();
     }
 
-    private void persistAndRefresh(String message) {
+    private void persist(String message) {
         store.save(sites);
         adapter.setNewData(sites);
-        queueRefresh();
-        Toast.makeText(this, message + "，自动找源已重新排期", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, message + "，点击「手动扩展找源」后使用", Toast.LENGTH_SHORT).show();
     }
 
     private int indexOf(SourceIndex.IndexSite target) {
@@ -211,36 +199,6 @@ public class IndexSiteManageActivity extends BaseActivity {
             }
         }
         return -1;
-    }
-
-    private void queueRefresh() {
-        refreshPending = true;
-        refreshHandler.removeCallbacks(refreshRunnable);
-        refreshHandler.postDelayed(refreshRunnable, 1000L);
-    }
-
-    private void startRefresh(boolean toast) {
-        refreshPending = false;
-        refreshHandler.removeCallbacks(refreshRunnable);
-        AutoSourceManager manager = AutoSourceManager.get(this);
-        manager.refreshAsync(manager.cache().includeGithub());
-        if (toast) {
-            Toast.makeText(this, "已按当前索引站配置开始找源", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    @Override
-    protected void onStop() {
-        if (refreshPending) {
-            startRefresh(false);
-        }
-        super.onStop();
-    }
-
-    @Override
-    protected void onDestroy() {
-        refreshHandler.removeCallbacks(refreshRunnable);
-        super.onDestroy();
     }
 
     private class IndexSiteAdapter extends BaseQuickAdapter<SourceIndex.IndexSite, BaseViewHolder> {

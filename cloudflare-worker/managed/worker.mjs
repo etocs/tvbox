@@ -190,7 +190,7 @@ const HTML = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><met
 <form id="join"><label for="code">电视配对码</label><input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39" required placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" aria-describedby="expiry"><p class="hint" id="expiry">配对码 5 分钟内有效，只能使用一次。不要转发给别人。</p><button type="submit" id="bind">绑定电视</button></form></section>
 <section id="manage" hidden aria-labelledby="manage-title">
 <div class="card"><div class="line"><h2 id="manage-title">我的电视</h2><span class="tag" id="online"></span></div><p class="hint" id="lastSeen"></p>
-<div class="metrics"><div><span>版本</span><strong id="version">—</strong></div><div><span>可用片源</span><strong id="sources">—</strong></div><div><span>自动找源</span><strong id="discovery">—</strong></div></div></div>
+<div class="metrics"><div><span>版本</span><strong id="version">—</strong></div><div><span>可用片源</span><strong id="sources">—</strong></div><div><span>网页刷新权限</span><strong id="discovery">—</strong></div></div></div>
 <div class="card"><h2>刷新片源</h2><p id="refreshHelp" class="hint"></p><p class="command" id="command" role="status"></p><button id="refresh">发送刷新命令</button> <button id="sync" class="secondary">更新状态</button></div>
 <div class="foot"><p>只管理当前浏览器绑定的电视。</p><button id="unlink" class="plain">解除绑定</button></div></section>
 </main><script src="/app.js" defer></script></body></html>`;
@@ -214,7 +214,7 @@ function render(){
  by('sources').textContent=s.lastSeen?String(s.sources):'—';
  by('discovery').textContent=s.lastSeen?(s.discovery?'已开启':'未开启'):'—';
  by('command').textContent=s.refreshing?'电视报告正在刷新':({queued:'命令已排队，等待电视接收',accepted:'电视已接收命令，不代表片源已经更新',rejected:'电视未执行这条命令',expired:'电视未及时接收，命令已过期'})[s.command]||'暂无刷新命令';
- by('refreshHelp').textContent=failures?'暂时无法确认电视状态，请更新状态。':!s.online?'请确认电视联网，且 TVBox 正在运行。':!s.discovery?'在电视上长按「远程管理」，开启自动找源后才能远程刷新。':'只向当前电视发送刷新请求，不影响其他设备。';
+ by('refreshHelp').textContent=failures?'暂时无法确认电视状态，请更新状态。':!s.online?'请确认电视联网，且 TVBox 正在运行。':!s.discovery?'请在电视上长按「远程管理」开启刷新权限，并确认订阅已启用。':'只向当前电视发送刷新请求，不影响其他设备。';
  by('refresh').disabled=busy||Boolean(failures)||!s.online||!s.discovery||s.refreshing||s.command==='queued';
  by('sync').disabled=fetching;by('unlink').disabled=busy;
 }

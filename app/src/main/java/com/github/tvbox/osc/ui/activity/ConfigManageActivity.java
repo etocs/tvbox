@@ -1,11 +1,8 @@
 package com.github.tvbox.osc.ui.activity;
 
-import android.os.Bundle;
 import android.view.View;
 import android.widget.TextView;
 import android.widget.Toast;
-
-import androidx.annotation.NonNull;
 
 import com.chad.library.adapter.base.BaseQuickAdapter;
 import com.chad.library.adapter.base.BaseViewHolder;
@@ -13,6 +10,7 @@ import com.github.tvbox.osc.R;
 import com.github.tvbox.osc.base.BaseActivity;
 import com.github.tvbox.osc.bean.ConfigBean;
 import com.github.tvbox.osc.event.RefreshEvent;
+import com.github.tvbox.osc.finder.StarterCatalog;
 import com.github.tvbox.osc.ui.dialog.ConfigActionDialog;
 import com.github.tvbox.osc.ui.dialog.ConfigEditDialog;
 import com.github.tvbox.osc.ui.dialog.TipDialog;
@@ -27,7 +25,7 @@ import java.util.List;
 /**
  * 配置地址管理：新增 / 编辑 / 删除 / 启停 / 设主页源。
  *
- * <p>配置来源：随包内置的已验证采集配置、用户手动添加，或「视频源自动获取」页导入。
+ * <p>配置来源：开放电影、用户手动添加，或「视频源自动获取」页导入。
  */
 public class ConfigManageActivity extends BaseActivity {
 
@@ -73,6 +71,12 @@ public class ConfigManageActivity extends BaseActivity {
             }
         });
 
+        findViewById(R.id.btnAddStarter).setOnClickListener(v -> {
+            ConfigManager.addStarter();
+            refreshAdapter();
+            configList.requestFocus();
+            Toast.makeText(this, "已添加开放电影，可选择设为主页", Toast.LENGTH_SHORT).show();
+        });
         findViewById(R.id.btnFinder).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -84,9 +88,7 @@ public class ConfigManageActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (adapter != null) {
-            adapter.setNewData(ConfigManager.getConfigs());
-        }
+        refreshAdapter();
     }
 
     // ---------------- 操作 ----------------
@@ -127,7 +129,7 @@ public class ConfigManageActivity extends BaseActivity {
                 ConfigManager.toggleEnabled(item.id, !item.enabled);
                 refreshAdapter();
                 Toast.makeText(ConfigManageActivity.this,
-                        item.enabled ? "配置已启用" : "配置已停用", Toast.LENGTH_SHORT).show();
+                        item.enabled ? "配置已停用" : "配置已启用", Toast.LENGTH_SHORT).show();
             }
 
             @Override
@@ -139,6 +141,10 @@ public class ConfigManageActivity extends BaseActivity {
 
     /** 把该配置设为「主页配置」：主页显示该配置的数据，点击后立即刷新。 */
     private void setHomeConfig(ConfigBean item) {
+        if (!item.enabled) {
+            Toast.makeText(this, "请先启用该配置", Toast.LENGTH_SHORT).show();
+            return;
+        }
         ConfigManager.setHomeConfigId(item.id);
         refreshAdapter();
         Toast.makeText(this, "主页已设为: " + item.displayName() + "，正在刷新",
@@ -147,6 +153,8 @@ public class ConfigManageActivity extends BaseActivity {
     }
 
     private void refreshAdapter() {
+        findViewById(R.id.btnAddStarter).setVisibility(
+                ConfigManager.findConfigByUrl(StarterCatalog.CONFIG_URL) == null ? View.VISIBLE : View.GONE);
         if (adapter != null) {
             adapter.setNewData(ConfigManager.getConfigs());
         }
@@ -167,7 +175,7 @@ public class ConfigManageActivity extends BaseActivity {
             tvEnabled.setTextColor(getResources().getColor(
                     item.enabled ? R.color.color_FFFFFF : R.color.color_FFB800));
 
-            boolean isHome = item.id != null && item.id.equals(ConfigManager.getHomeConfigId());
+            boolean isHome = item.enabled && item.id != null && item.id.equals(ConfigManager.getHomeConfigId());
             helper.setText(R.id.tvConfigName,
                     isHome ? "★ " + item.displayName() + " (主页)" : item.displayName());
             helper.setText(R.id.tvConfigUrl, item.apiUrl == null ? "" : item.apiUrl);

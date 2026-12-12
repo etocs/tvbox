@@ -63,8 +63,8 @@ public class App extends MultiDexApplication {
         FileUtils.cleanPlayerCache();
         // 旧版单一配置地址 → 多配置列表（首次启动时执行一次）
         ConfigManager.migrateFromLegacy();
-        // 视频源自动获取：启动即用本地缓存，后台定时联网刷新。
-        // 必须放在 OkGoHelper.init() 之后——探针要用已初始化的 OkHttp 客户端。
+        if (AutoSourceManager.initializeFirstInstall(this)) ConfigManager.installStarterIfEmpty();
+        // 本地目录先显示；后台只检查随包的官方地址，不触发第三方搜索。
         if (AutoSourceManager.isDiscoveryEnabled(this)) AutoSourceManager.get(this).start();
     }
 

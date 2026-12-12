@@ -25,6 +25,7 @@ import com.github.tvbox.osc.base.BaseLazyFragment;
 import com.github.tvbox.osc.bean.IJKCode;
 import com.github.tvbox.osc.bean.SourceBean;
 import com.github.tvbox.osc.event.RefreshEvent;
+import com.github.tvbox.osc.finder.AutoSourceManager;
 import com.github.tvbox.osc.finder.IndexSiteStore;
 import com.github.tvbox.osc.finder.SourceIndex;
 import com.github.tvbox.osc.ui.activity.ConfigManageActivity;
@@ -89,6 +90,7 @@ public class ModelSettingFragment extends BaseLazyFragment {
     private TextView tvScale;
     private TextView tvApi;
     private TextView tvIndexSite;
+    private TextView tvDiscovery;
     private TextView tvApiLine;
     private View llApi;
     private View llApiHistory;
@@ -224,14 +226,11 @@ public class ModelSettingFragment extends BaseLazyFragment {
                             else if (which == 1) com.github.tvbox.osc.server.WorkerRemoteController.show(mActivity);
                             else com.github.tvbox.osc.server.RemoteAdminController.show(mActivity);
                         }).show());
+        tvDiscovery = findViewById(R.id.tvDiscovery);
+        refreshDiscoveryText();
+        findViewById(R.id.llDiscovery).setOnClickListener(v -> showDiscoverySettings());
         findViewById(R.id.llRemoteAdmin).setOnLongClickListener(v -> {
-            boolean enabled = com.github.tvbox.osc.finder.AutoSourceManager.isDiscoveryEnabled(mActivity);
-            new androidx.appcompat.app.AlertDialog.Builder(mActivity).setTitle("自动找源")
-                    .setMessage(enabled ? "关闭后台自动找源？" : "开启后台自动找源？将联网查找并验证第三方配置；只使用你有权访问的内容。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton(enabled ? "关闭" : "开启", (dialog, which) ->
-                            com.github.tvbox.osc.finder.AutoSourceManager.setDiscoveryEnabled(mActivity, !enabled))
-                    .show();
+            showDiscoverySettings();
             return true;
         });
         findViewById(R.id.llAbout).setOnClickListener(new View.OnClickListener() {
@@ -932,6 +931,38 @@ public class ModelSettingFragment extends BaseLazyFragment {
             tvApi.setText(getCurrentConfigLabel());
         }
         refreshIndexSiteText();
+        refreshDiscoveryText();
+    }
+
+    private void refreshDiscoveryText() {
+        if (tvDiscovery == null || mActivity == null) return;
+        boolean local = AutoSourceManager.isDiscoveryEnabled(mActivity);
+        boolean remote = AutoSourceManager.isRemoteRefreshAllowed(mActivity);
+        tvDiscovery.setText(!local ? "已关闭" : !AutoSourceManager.hasStarterSubscription()
+                ? "已开启 · 未启用默认订阅" : "已开启 · 网页刷新" + (remote ? "已允许" : "已关闭"));
+    }
+
+    private void showDiscoverySettings() {
+        final boolean local = AutoSourceManager.isDiscoveryEnabled(mActivity);
+        final boolean remote = AutoSourceManager.isRemoteRefreshAllowed(mActivity);
+        final boolean subscribed = AutoSourceManager.hasStarterSubscription();
+        androidx.appcompat.app.AlertDialog.Builder dialog = new androidx.appcompat.app.AlertDialog.Builder(mActivity)
+                .setTitle("后台自动找源")
+                .setMessage((subscribed ? "" : "请先在配置地址管理中添加并启用开放电影。\n")
+                        + "只在应用运行时检查已启用的默认订阅，每小时一次，失败 15 分钟后重试。不切换首页。"
+                        + "站外搜索需手动发起。网页刷新仅允许配对设备检查默认订阅。")
+                .setNegativeButton("返回", null)
+                .setPositiveButton(local ? "关闭后台找源" : "开启后台找源", (d, which) -> {
+                    AutoSourceManager.setDiscoveryEnabled(mActivity, !local);
+                    refreshDiscoveryText();
+                });
+        if (local && (subscribed || remote)) {
+            dialog.setNeutralButton(remote ? "撤销网页刷新" : "允许网页刷新", (d, which) -> {
+                AutoSourceManager.setRemoteRefreshAllowed(mActivity, !remote);
+                refreshDiscoveryText();
+            });
+        }
+        dialog.show();
     }
 
     private void refreshIndexSiteText() {

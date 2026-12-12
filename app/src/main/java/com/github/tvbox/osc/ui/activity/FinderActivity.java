@@ -15,6 +15,7 @@ import com.github.tvbox.osc.bean.ConfigBean;
 import com.github.tvbox.osc.event.RefreshEvent;
 import com.github.tvbox.osc.finder.AutoSourceManager;
 import com.github.tvbox.osc.finder.Finding;
+import com.github.tvbox.osc.finder.StarterCatalog;
 import com.github.tvbox.osc.ui.dialog.TipDialog;
 import com.github.tvbox.osc.util.ConfigManager;
 import com.github.tvbox.osc.util.LOG;
@@ -60,7 +61,6 @@ public class FinderActivity extends BaseActivity implements AutoSourceManager.Li
         adapter = new FinderAdapter();
         finderList.setAdapter(adapter);
 
-        tvPolicy.setText(AutoSourceManager.describePolicy());
 
         btnRefresh = (TextView) findViewById(R.id.btnRefresh);
         btnRefresh.setOnClickListener(new View.OnClickListener() {
@@ -92,8 +92,8 @@ public class FinderActivity extends BaseActivity implements AutoSourceManager.Li
         AutoSourceManager manager = AutoSourceManager.get(this);
         manager.addListener(this);
         // 先展示本地缓存（零网络），再由后台任务刷新
-        refreshList();
-        setRefreshingUi(manager.state().isRefreshing());
+        tvPolicy.setText(AutoSourceManager.describePolicy(this));
+        onState(manager.state());
         if (AutoSourceManager.isDiscoveryEnabled(this)) manager.start();
     }
 
@@ -119,7 +119,7 @@ public class FinderActivity extends BaseActivity implements AutoSourceManager.Li
             return;
         }
         refreshingNow = refreshing;
-        btnRefresh.setText(refreshing ? "找源中…" : "立即刷新");
+        btnRefresh.setText(refreshing ? "检查中…" : "手动扩展找源");
         btnRefresh.setAlpha(refreshing ? 0.45f : 1.0f);
     }
 
@@ -148,7 +148,7 @@ public class FinderActivity extends BaseActivity implements AutoSourceManager.Li
             return;
         }
         if (manager.usableCached().isEmpty()) {
-            Toast.makeText(this, "还没有可用源，先等自动找源完成", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "默认订阅无需合并，请先手动扩展找源", Toast.LENGTH_SHORT).show();
             return;
         }
         mergingNow = true;
@@ -207,10 +207,10 @@ public class FinderActivity extends BaseActivity implements AutoSourceManager.Li
         ConfigBean bean = ConfigManager.findConfigByUrl(finding.getUrl());
         if (bean == null) {
             bean = new ConfigBean(finding.getName(), finding.getUrl());
-            bean.autoSource = true;
+            bean.autoSource = !StarterCatalog.CONFIG_URL.equals(finding.getUrl());
             ConfigManager.addConfig(bean);
         } else {
-            bean.autoSource = true;
+            bean.autoSource = !StarterCatalog.CONFIG_URL.equals(finding.getUrl());
             bean.enabled = true;
             ConfigManager.updateConfig(bean);
         }
@@ -264,7 +264,14 @@ public class FinderActivity extends BaseActivity implements AutoSourceManager.Li
             TextView tvState = helper.getView(R.id.tvFinderState);
             TextView btnUse = helper.getView(R.id.btnFinderUse);
 
-            if (item.isUsable()) {
+            tvState.setOnClickListener(null);
+            if (StarterCatalog.CONFIG_URL.equals(item.getUrl())) {
+                helper.setText(R.id.tvFinderInfo, "内置开放电影目录 · 已检测到可访问的视频地址");
+                tvState.setText("已验证");
+                tvState.setTextColor(getResources().getColor(R.color.color_00FF0A));
+                btnUse.setVisibility(View.VISIBLE);
+                btnUse.setOnClickListener(v -> confirmUse(item));
+            } else if (item.isUsable()) {
                 StringBuilder sb = new StringBuilder();
                 sb.append(item.getSiteCount()).append(" 个采集站");
                 if (item.getVerifiedSites() > 0) {
