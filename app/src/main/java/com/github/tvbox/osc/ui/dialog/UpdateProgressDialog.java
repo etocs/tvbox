@@ -1,7 +1,6 @@
 package com.github.tvbox.osc.ui.dialog;
 
 import android.content.Context;
-import android.view.View;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -23,28 +22,21 @@ public class UpdateProgressDialog extends BaseDialog {
         void onCancel();
     }
 
-    private final OnCancelListener listener;
     private ProgressBar progressBar;
     private TextView tvPercent;
     private TextView tvSize;
 
     public UpdateProgressDialog(@NonNull Context context, OnCancelListener listener) {
         super(context);
-        this.listener = listener;
         setContentView(R.layout.dialog_update_progress);
         setCanceledOnTouchOutside(false);
         progressBar = findViewById(R.id.updateProgressBar);
         tvPercent = findViewById(R.id.tvUpdatePercent);
         tvSize = findViewById(R.id.tvUpdateSize);
-        findViewById(R.id.updateCancelBtn).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dismiss();
-                if (UpdateProgressDialog.this.listener != null) {
-                    UpdateProgressDialog.this.listener.onCancel();
-                }
-            }
+        setOnCancelListener(dialog -> {
+            if (listener != null) listener.onCancel();
         });
+        findViewById(R.id.updateCancelBtn).setOnClickListener(v -> cancel());
     }
 
     /** 主线程更新进度；total 未知时只显示已下载大小。 */
@@ -62,6 +54,13 @@ public class UpdateProgressDialog extends BaseDialog {
         tvSize.setText(total > 0
                 ? formatSize(done) + " / " + formatSize(total)
                 : formatSize(done));
+    }
+
+    /** A finished transfer is not a verified or installed update. */
+    public void showVerifying() {
+        progressBar.setIndeterminate(true);
+        tvPercent.setText("正在校验");
+        tvSize.setText("校验通过后将打开安装确认");
     }
 
     private static String formatSize(long bytes) {

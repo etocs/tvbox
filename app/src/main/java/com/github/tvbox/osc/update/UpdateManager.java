@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.widget.Toast;
 
@@ -60,6 +61,24 @@ public final class UpdateManager {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     /** 下载会话标记：新下载开始时递增，旧回调据此丢弃。 */
     private static final java.util.concurrent.atomic.AtomicInteger SESSION = new java.util.concurrent.atomic.AtomicInteger();
+
+    private static final int REQUEST_UPDATE_PERMISSION = 0x7150;
+    private static final int REQUEST_UPDATE_INSTALL = 0x7151;
+    // Main thread only, and never retain the Activity from the value.
+    private static final java.util.WeakHashMap<Activity, PendingInstall> INSTALLS = new java.util.WeakHashMap<>();
+
+    private static final class PendingInstall {
+        final File apk;
+        final int session;
+        final int versionCode;
+        final int request;
+        PendingInstall(File apk, int session, int versionCode, int request) {
+            this.apk = apk;
+            this.session = session;
+            this.versionCode = versionCode;
+            this.request = request;
+        }
+    }
 
     private UpdateManager() {
     }
@@ -223,8 +242,8 @@ public final class UpdateManager {
                         SESSION.incrementAndGet();
                     }
                 });
-        dialog.show();
         final int session = SESSION.incrementAndGet();
+        dialog.show();
         EXECUTOR.execute(new Runnable() {
             @Override
             public void run() {
@@ -232,19 +251,19 @@ public final class UpdateManager {
                 MAIN.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (SESSION.get() != session) {
-                            return; // 用户已取消
+                        if (SESSION.get() != session || !dialog.isShowing()) {
+                            return; // 用户已取消或旧对话框不再显示
                         }
                         if (activity.isFinishing() || activity.isDestroyed()) {
                             return;
                         }
+                        dialog.dismiss();
                         if (apk == null) {
-                            dialog.dismiss();
-                            Toast.makeText(activity, "下载或校验失败，未启动安装", Toast.LENGTH_SHORT).show();
+                            updateTip(activity, "下载或校验失败，未启动安装。", "重试",
+                                    () -> startDownload(activity, info));
                             return;
                         }
-                        dialog.dismiss();
-                        installApk(activity, apk);
+                        continueInstall(activity, apk, session, info.versionCode);
                     }
                 });
             }
@@ -255,15 +274,21 @@ public final class UpdateManager {
     private static File downloadApk(Context context, UpdateInfo info, int session,
                                     final UpdateProgressDialog dialog) {
         File out = new File(context.getCacheDir(), APK_FILE);
+        if (out.isFile() && SESSION.get() == session) {
+            showVerifying(dialog);
+            if (verifiedDownload(context, out, info) && SESSION.get() == session) return out;
+            out.delete();
+        }
         for (String url : info.apk) {
             if (SESSION.get() != session) {
                 return null;
             }
             publishProgress(dialog, 0, 0, 0);
             File file = downloadOne(context, url, out, session, dialog);
-            if (file != null && SESSION.get()==session
-                    && verifySha256(file,info.sha256) && verifiedPackage(context,file,info)) return file;
             if (file != null) {
+                if (SESSION.get() != session) return null;
+                showVerifying(dialog);
+                if (verifiedDownload(context, file, info) && SESSION.get() == session) return file;
                 LOG.w("更新包校验失败，尝试下一条线路");
                 file.delete();
             }
@@ -307,7 +332,6 @@ public final class UpdateManager {
             fos.flush();
             fos.close();
             fos = null;
-            publishProgress(dialog, done, done, 100);
             if (out.exists() && !out.delete()) {
                 return null;
             }
@@ -330,7 +354,7 @@ public final class UpdateManager {
             public void run() {
                 int percent = total > 0 ? (int) (done * 100 / total)
                         : (int) Math.min(99, percentRaw);
-                dialog.updateProgress(percent, done, total);
+                if (dialog.isShowing()) dialog.updateProgress(Math.min(99, percent), done, total);
             }
         });
     }
@@ -364,24 +388,109 @@ public final class UpdateManager {
         }
     }
 
-    /** 调起系统安装器。API 24+ 走 FileProvider（file:// 在 Nougat 上直接崩）。 */
-    private static void installApk(Activity activity, File apk) {
-        try {
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                Uri uri = FileProvider.getUriForFile(activity,
-                        activity.getPackageName() + ".fileprovider", apk);
-                intent.setDataAndType(uri, "application/vnd.android.package-archive");
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } else {
-                intent.setDataAndType(Uri.fromFile(apk), "application/vnd.android.package-archive");
-            }
-            activity.startActivity(intent);
-        } catch (Throwable t) {
-            LOG.e("调起安装失败", t);
-            Toast.makeText(activity, "无法调起安装：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+    private static boolean verifiedDownload(Context ctx, File apk, UpdateInfo info) {
+        return apk.length() > 0 && apk.length() <= MAX_APK_BYTES
+                && verifySha256(apk, info.sha256) && verifiedPackage(ctx, apk, info);
+    }
+
+    private static void showVerifying(UpdateProgressDialog dialog) {
+        MAIN.post(() -> { if (dialog.isShowing()) dialog.showVerifying(); });
+    }
+
+    private static boolean canInstall(Activity activity) {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                || activity.getPackageManager().canRequestPackageInstalls();
+    }
+
+    private static void updateTip(Activity activity, String message, String button, Runnable confirmed) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        new com.github.tvbox.osc.ui.dialog.TipDialog(activity, message, button, "关闭",
+                new com.github.tvbox.osc.ui.dialog.TipDialog.OnListener() {
+                    @Override public void left() { confirmed.run(); }
+                    @Override public void right() { }
+                    @Override public void cancel() { }
+                }).show();
+    }
+
+    private static boolean stillPending(Activity activity, File apk, int session, int versionCode) {
+        return session == SESSION.get() && !activity.isFinishing() && !activity.isDestroyed()
+                && versionCode > currentVersionCode(activity) && apk.isFile();
+    }
+
+    private static void continueInstall(Activity activity, File apk, int session, int versionCode) {
+        if (session != SESSION.get() || activity.isFinishing() || activity.isDestroyed()) return;
+        if (!apk.isFile()) {
+            updateTip(activity, "下载缓存已被系统清理，请重新检查更新。", "检查更新",
+                    () -> checkManually(activity));
+            return;
         }
+        if (!stillPending(activity, apk, session, versionCode)) return;
+        try {
+            if (!canInstall(activity)) {
+                updateTip(activity, "更新包已校验。请在系统设置中允许 TVBox 安装未知应用，返回后会打开安装确认。", "去设置",
+                        () -> openInstallSettings(activity, apk, session, versionCode));
+                return;
+            }
+            launchInstaller(activity, apk, session, versionCode);
+        } catch (RuntimeException e) {
+            showInstallerUnavailable(activity, e);
+        }
+    }
+
+    private static void openInstallSettings(Activity activity, File apk, int session, int versionCode) {
+        if (!stillPending(activity, apk, session, versionCode)) return;
+        try {
+            Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.fromParts("package", activity.getPackageName(), null));
+            INSTALLS.put(activity, new PendingInstall(apk, session, versionCode, REQUEST_UPDATE_PERMISSION));
+            activity.startActivityForResult(settings, REQUEST_UPDATE_PERMISSION);
+        } catch (RuntimeException e) {
+            showInstallerUnavailable(activity, e);
+        }
+    }
+
+    private static void launchInstaller(Activity activity, File apk, int session, int versionCode) {
+        Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".fileprovider", apk);
+        INSTALLS.put(activity, new PendingInstall(apk, session, versionCode, REQUEST_UPDATE_INSTALL));
+        try {
+            Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE, uri)
+                    .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivityForResult(install, REQUEST_UPDATE_INSTALL);
+        } catch (android.content.ActivityNotFoundException unsupported) {
+            // Some TV ROMs expose the package installer only as an APK viewer.
+            Intent view = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(Build.VERSION.SDK_INT < Build.VERSION_CODES.N ? Uri.fromFile(apk) : uri,
+                            "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivityForResult(view, REQUEST_UPDATE_INSTALL);
+        }
+    }
+
+    private static void showInstallerUnavailable(Activity activity, RuntimeException e) {
+        INSTALLS.remove(activity);
+        LOG.e("调起更新权限或系统安装器失败", e);
+        updateTip(activity, "此设备未能打开系统安装器或授权页面。可用电视自带安装器手动安装 GitHub 正式包。"
+                + "若要重试，可重新检查更新，已校验的文件会优先复用。", "检查更新",
+                () -> checkManually(activity));
+    }
+
+    /** Handle the permission/installer return even if Android reports RESULT_CANCELED for settings. */
+    public static void onActivityResult(Activity activity, int request, int result) {
+        PendingInstall pending = INSTALLS.get(activity);
+        if (pending == null || pending.request != request) return;
+        INSTALLS.remove(activity);
+        MAIN.post(() -> {
+            InstallHandoff.Next next = InstallHandoff.afterReturn(pending.session == SESSION.get(),
+                    !activity.isFinishing() && !activity.isDestroyed(), currentVersionCode(activity),
+                    pending.versionCode, request == REQUEST_UPDATE_PERMISSION, result == Activity.RESULT_OK);
+            if (next == InstallHandoff.Next.CHECK_PACKAGE) {
+                continueInstall(activity, pending.apk, pending.session, pending.versionCode);
+            } else if (next == InstallHandoff.Next.RETRY) {
+                updateTip(activity, "更新尚未安装。可以重试，或稍后在「检查更新」继续。", "继续安装",
+                        () -> continueInstall(activity, pending.apk, pending.session, pending.versionCode));
+            }
+        });
     }
 
     private static void closeQuietly(java.io.Closeable c) {
