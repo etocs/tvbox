@@ -1,0 +1,20 @@
+import assert from "node:assert/strict";
+import {releaseManifest} from "./worker.mjs";
+const apk="https://github.com/etocs/tvbox/releases/download/v1.4.1/TVBox-1.4.1-arm-release.apk";
+const valid={versionCode:8,versionName:"1.4.1",sha256:"a".repeat(64),apk:[apk,"https://unrelated.example/fake.apk"]};
+let n=0;
+let result=await releaseManifest(async url=>{
+  n++;
+  if(n===1)return Response.redirect("https://release-assets.githubusercontent.com/download",302);
+  assert.equal(url,"https://release-assets.githubusercontent.com/download");
+  return Response.json(valid);
+});
+assert.equal(result.status,200);
+assert.deepEqual((await result.json()).apk,[apk]);
+n=0;
+result=await releaseManifest(async()=>{n++;return Response.redirect("https://unrelated.example/",302)});
+assert.equal(n,1);
+assert.equal(result.status,502);
+assert.equal((await releaseManifest(()=>Response.json({...valid,sha256:"bad"}))).status,502);
+assert.equal((await releaseManifest(()=>Response.json({...valid,apk:["https://unrelated.example/"]}))).status,502);
+console.log("Release metadata: exact repository/asset, bounded redirect, mirror excluded.");

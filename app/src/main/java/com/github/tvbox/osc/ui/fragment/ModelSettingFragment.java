@@ -248,14 +248,6 @@ public class ModelSettingFragment extends BaseLazyFragment {
                 com.github.tvbox.osc.update.UpdateManager.checkManually(mActivity);
             }
         });
-        findViewById(R.id.llCheckUpdate).setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                FastClickCheckUtil.check(v);
-                com.github.tvbox.osc.update.UpdateManager.editUpdateUrl(mActivity, null);
-                return true;
-            }
-        });
         findViewById(R.id.llWp).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

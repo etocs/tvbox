@@ -53,10 +53,52 @@ async function allow(request,db,path,t) {
     .bind(key,(n+2)*60).first();
   return !!row;
 }
+export async function releaseManifest(fetcher=fetch) {
+  const release="https://github.com/etocs/tvbox/releases/";
+  let target=new URL(release+"latest/download/update.json");
+  for(let i=0;i<5;i++) {
+    if(target.protocol!=="https:"||target.port||target.username||target.password||target.hash||
+        !(target.hostname==="github.com" && target.pathname.startsWith("/etocs/tvbox/releases/")
+          || ["release-assets.githubusercontent.com","objects.githubusercontent.com"].includes(target.hostname)))
+      break;
+    const r=await fetcher(target.href,{redirect:"manual",signal:AbortSignal.timeout(8000)});
+    if([301,302,303,307,308].includes(r.status)){
+      const location=r.headers.get("Location");
+      if(r.body) await r.body.cancel();
+      if(!location) break;
+      target=new URL(location,target);
+      continue;
+    }
+    if(!r.ok||!r.body) break;
+    const reader=r.body.getReader();
+    let size=0,value="";
+    const decoder=new TextDecoder("utf-8",{fatal:true});
+    try {
+      while(true){
+        const chunk=await reader.read();
+        if(chunk.done) break;
+        size+=chunk.value.byteLength;
+        if(size>16384){await reader.cancel();return json(502,{error:"manifest_size"});}
+        value+=decoder.decode(chunk.value,{stream:true});
+      }
+      const info=JSON.parse(value+decoder.decode());
+      if(!Number.isSafeInteger(info?.versionCode)||info.versionCode<=0||typeof info.versionName!=="string"||
+        !/^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$/.test(info.versionName)||
+        typeof info.sha256!=="string"||!/^[a-f0-9]{64}$/i.test(info.sha256)) break;
+      const canonical=release+"download/v"+info.versionName+"/TVBox-"+info.versionName+"-arm-release.apk";
+      if(!Array.isArray(info.apk)||!info.apk.includes(canonical)) break;
+      return json(200,{versionCode:info.versionCode,versionName:info.versionName,sha256:info.sha256,
+        changelog:typeof info.changelog==="string"?info.changelog.slice(0,1500):"",apk:[canonical]},
+        {"Cache-Control":"public, max-age=120"});
+    } finally {reader.releaseLock();}
+  }
+  return json(502,{error:"official_manifest_unavailable"});
+}
 async function handle(request,env) {
   const u=new URL(request.url);
   if (u.protocol!=="https:" || u.hostname!==HOST || u.port) return json(404,{error:"not_found"});
   const path=u.pathname;
+  if (request.method==="GET" && path==="/update/latest.json" && !u.search) return releaseManifest();
   if (request.method==="GET" && path==="/") return new Response(HTML,{headers:{
     ...baseHeaders,"Content-Type":"text/html; charset=utf-8",
     "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
