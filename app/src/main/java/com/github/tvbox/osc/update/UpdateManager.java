@@ -15,7 +15,6 @@ import android.widget.Toast;
 import androidx.core.content.FileProvider;
 
 import com.github.tvbox.osc.ui.dialog.UpdateProgressDialog;
-import com.github.tvbox.osc.ui.dialog.UpdateUrlDialog;
 import com.github.tvbox.osc.util.HawkConfig;
 import com.github.tvbox.osc.util.LOG;
 import com.orhanobut.hawk.Hawk;
@@ -29,7 +28,6 @@ import java.security.MessageDigest;
 import java.util.Formatter;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -38,20 +36,7 @@ import okhttp3.Response;
 /**
  * 应用内自动更新：检查、下载、校验、调起安装。
  *
- * <p><b>托管方式</b>：不需要自己的服务器。任何能提供 HTTPS GET 的地方都行，
- * 推荐 GitHub Releases（免费、无限流量）：仓库里放一份 {@code update.json}
- * （见 {@link UpdateInfo}），APK 挂在 Release 附件上。地址填到
- * 设置 → 检查更新（长按可修改）。
- *
- * <p><b>安全边界</b>：
- * <ul>
- *     <li>只走 HTTPS 之外还做 SHA-256 校验（update.json 里给值时）</li>
- *     <li>Android 覆盖安装要求签名一致，签名不同的包系统直接拒绝</li>
- *     <li>解析失败/网络失败一律按「没有更新」处理，绝不影响使用</li>
- * </ul>
- *
- * <p><b>时机</b>：首页启动后延迟静默检查（{@link #checkSilently}，24 小时节流，
- * 无更新零打扰）；设置页「检查更新」随时手动触发。
+ * 官方更新来自 etocs/tvbox 的 Release；镜像只传输 APK，安装前验证签名、散列与版本。
  */
 public final class UpdateManager {
 
@@ -59,10 +44,13 @@ public final class UpdateManager {
     private static final long SILENT_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L;
 
     private static final int MAX_UPDATE_METADATA = 256 * 1024;
+    private static final long MAX_APK_BYTES = 180L * 1024L * 1024L;
+    private static final java.util.concurrent.atomic.AtomicBoolean CHECKING =
+            new java.util.concurrent.atomic.AtomicBoolean();
     private static final OkHttpClient UPDATE_HTTP = new OkHttpClient.Builder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-            .followSslRedirects(false).build();
+            .followRedirects(false).followSslRedirects(false).build();
 
     /** 下载用的临时文件名（先写 .tmp 再改名，避免半截包被装）。 */
     private static final String APK_TMP = "update.apk.tmp";
@@ -89,7 +77,7 @@ public final class UpdateManager {
 
     /** 静默检查：24 小时最多一次；没有更新或出错时完全不打扰。 */
     public static void checkSilently(Activity activity) {
-        Hawk.put(HawkConfig.UPDATE_LAST_CHECK, System.currentTimeMillis());
+        if (System.currentTimeMillis() - Hawk.get(HawkConfig.UPDATE_LAST_CHECK, 0L) < SILENT_CHECK_INTERVAL_MS) return;
         doCheck(activity, true);
     }
 
@@ -98,26 +86,18 @@ public final class UpdateManager {
         doCheck(activity, false);
     }
 
-    /** 打开更新源地址编辑框；确定并保存后回调（回调仍在主线程）。 */
-    public static void editUpdateUrl(Activity activity, final Runnable onSaved) {
-        new UpdateUrlDialog(activity, Hawk.get(HawkConfig.UPDATE_URL, ""),
-                new UpdateUrlDialog.OnSaveListener() {
-                    @Override
-                    public void onSave(String url) {
-                        Hawk.put(HawkConfig.UPDATE_URL, url == null ? "" : url.trim());
-                        if (onSaved != null) {
-                            onSaved.run();
-                        }
-                    }
-                }).show();
-    }
-
     private static void doCheck(final Activity activity, final boolean silent) {
+        if (!CHECKING.compareAndSet(false,true)) {
+            if (!silent) Toast.makeText(activity,"正在检查官方更新",Toast.LENGTH_SHORT).show();
+            return;
+        }
         Hawk.put(HawkConfig.UPDATE_LAST_CHECK, System.currentTimeMillis());
+        if (!silent) Toast.makeText(activity,"正在检查官方更新",Toast.LENGTH_SHORT).show();
         EXECUTOR.execute(new Runnable() {
             @Override
             public void run() {
-                final UpdateInfo info = fetchUpdateInfo();
+                final UpdateInfo info;
+                try { info=fetchUpdateInfo(); } finally { CHECKING.set(false); }
                 MAIN.post(new Runnable() {
                     @Override
                     public void run() {
@@ -143,28 +123,61 @@ public final class UpdateManager {
         });
     }
 
-    /**
-     * 拉取并解析 update.json：设置里的地址优先；多个地址（英文逗号分隔）依次尝试，
-     * 全部失败返回 null。跑在调度线程上。
-     */
+    private static Response fetchHttps(String url, boolean mirrors) throws IOException {
+        okhttp3.HttpUrl address=okhttp3.HttpUrl.parse(url);
+        for (int hops=0; hops<5 && OfficialRelease.permits(address,mirrors); hops++) {
+            Response res=UPDATE_HTTP.newCall(new Request.Builder().url(address).get().build()).execute();
+            if (!res.isRedirect()) return res;
+            String location=res.header("Location");
+            res.close();
+            address=location==null?null:address.resolve(location);
+        }
+        throw new IOException("Redirect outside approved update hosts");
+    }
+
     private static UpdateInfo fetchUpdateInfo() {
-        String config = Hawk.get(HawkConfig.UPDATE_URL, "");
-        if (TextUtils.isEmpty(config.trim())) return null;
-        for (String url : config.split(",")) {
-            url = url.trim();
-            okhttp3.HttpUrl address = okhttp3.HttpUrl.parse(url);
-            if (address == null || !address.isHttps()) continue;
-            try (Response res = UPDATE_HTTP.newCall(new Request.Builder().url(address).build()).execute()) {
-                if (!res.isSuccessful() || res.body() == null) continue;
-                okio.BufferedSource source = res.body().source();
-                if (source.request(MAX_UPDATE_METADATA + 1L)) continue;
-                UpdateInfo info = UpdateInfo.parse(source.readUtf8());
-                if (info != null && info.sha256 != null && info.sha256.trim().matches("[0-9a-fA-F]{64}")) return info;
-            } catch (IOException ignored) {
-                LOG.w("检查更新地址失败，将尝试下一个");
+        for (String url : new String[]{OfficialRelease.MANIFEST, OfficialRelease.OWN_MANIFEST}) {
+            try (Response res=fetchHttps(url,false)) {
+                if (!res.isSuccessful() || res.body()==null) continue;
+                okio.BufferedSource source=res.body().source();
+                if (source.request(MAX_UPDATE_METADATA+1L)) continue;
+                UpdateInfo info=OfficialRelease.parse(source.readUtf8());
+                if (info!=null) return info;
+            } catch (IOException | RuntimeException ignored) {
+                LOG.w("官方更新清单暂不可用");
             }
         }
         return null;
+    }
+
+    private static java.util.List<String> signers(PackageInfo info) throws Exception {
+        android.content.pm.Signature[] current=Build.VERSION.SDK_INT>=28
+                ? (info.signingInfo==null?null:info.signingInfo.getApkContentsSigners()) : info.signatures;
+        java.util.List<String> hashes=new java.util.ArrayList<>();
+        if (current!=null) for (android.content.pm.Signature signature : current) {
+            byte[] bytes=MessageDigest.getInstance("SHA-256").digest(signature.toByteArray());
+            StringBuilder hex=new StringBuilder(64);
+            for(byte b:bytes) hex.append(Character.forDigit((b & 255) >>> 4,16))
+                    .append(Character.forDigit(b & 15,16));
+            hashes.add(hex.toString());
+        }
+        return hashes;
+    }
+
+    private static int signingFlags() {
+        return Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
+    }
+
+    private static boolean verifiedPackage(Context ctx, File file, UpdateInfo info) {
+        try {
+            PackageManager pm=ctx.getPackageManager();
+            PackageInfo installed=pm.getPackageInfo(ctx.getPackageName(),signingFlags());
+            PackageInfo archive=pm.getPackageArchiveInfo(file.getAbsolutePath(),signingFlags());
+            return archive!=null && ctx.getPackageName().equals(archive.packageName)
+                    && archive.versionCode==info.versionCode && archive.versionCode>installed.versionCode
+                    && info.versionName.equals(archive.versionName)
+                    && OfficialRelease.sameOfficialSigner(signers(installed),signers(archive));
+        } catch (Exception e) { return false; }
     }
 
     /** 发现新版本的确认弹窗。 */
@@ -174,12 +187,21 @@ public final class UpdateManager {
         if (!TextUtils.isEmpty(info.changelog)) {
             tip += "\n\n" + info.changelog;
         }
-        tip += "\n\n下载完成后将自动调起安装。";
+        tip += "\n\n优先尝试 GitHub 加速线路。校验通过后，按系统提示确认覆盖安装。";
         new com.github.tvbox.osc.ui.dialog.TipDialog(activity, tip, "立即更新", "暂不",
                 new com.github.tvbox.osc.ui.dialog.TipDialog.OnListener() {
                     @Override
                     public void left() {
-                        startDownload(activity, info);
+                        try {
+                            if (!signers(activity.getPackageManager().getPackageInfo(activity.getPackageName(),signingFlags()))
+                                    .equals(java.util.Collections.singletonList(OfficialRelease.SIGNER))) {
+                                Toast.makeText(activity,"当前版本签名不同，不能覆盖安装",Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            startDownload(activity, info);
+                        } catch (Exception e) {
+                            Toast.makeText(activity,"无法校验当前安装签名",Toast.LENGTH_LONG).show();
+                        }
                     }
 
                     @Override
@@ -218,7 +240,7 @@ public final class UpdateManager {
                         }
                         if (apk == null) {
                             dialog.dismiss();
-                            Toast.makeText(activity, "下载失败，请检查网络后重试", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(activity, "下载或校验失败，未启动安装", Toast.LENGTH_SHORT).show();
                             return;
                         }
                         dialog.dismiss();
@@ -239,15 +261,10 @@ public final class UpdateManager {
             }
             publishProgress(dialog, 0, 0, 0);
             File file = downloadOne(context, url, out, session, dialog);
-            if (file != null && verifySha256(file, info.sha256)) {
-                PackageInfo archive = context.getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(), 0);
-                if (archive != null && context.getPackageName().equals(archive.packageName)
-                        && archive.versionCode == info.versionCode && archive.versionCode > currentVersionCode(context)) {
-                    return file;
-                }
-            }
+            if (file != null && SESSION.get()==session
+                    && verifySha256(file,info.sha256) && verifiedPackage(context,file,info)) return file;
             if (file != null) {
-                LOG.w("更新包校验失败，尝试下一个地址：" + url);
+                LOG.w("更新包校验失败，尝试下一条线路");
                 file.delete();
             }
         }
@@ -261,14 +278,12 @@ public final class UpdateManager {
         FileOutputStream fos = null;
         Response response = null;
         try {
-            okhttp3.HttpUrl address = okhttp3.HttpUrl.parse(url);
-            if (address == null || !address.isHttps()) return null;
-            response = UPDATE_HTTP.newCall(new Request.Builder().url(address).tag("tvbox-update").build())
-                    .execute();
+            response = fetchHttps(url,true);
             if (!response.isSuccessful() || response.body() == null) {
                 return null;
             }
             long total = response.body().contentLength();
+            if (total==0 || total>MAX_APK_BYTES) return null;
             in = response.body().byteStream();
             fos = new FileOutputStream(tmp);
             byte[] buf = new byte[16384];
@@ -279,14 +294,16 @@ public final class UpdateManager {
                 if (SESSION.get() != session) {
                     return null;
                 }
-                fos.write(buf, 0, n);
                 done += n;
+                if (done>MAX_APK_BYTES) return null;
+                fos.write(buf, 0, n);
                 // 进度按 100ms 节流，避免刷爆主线程
                 if (System.currentTimeMillis() - lastPost > 100) {
                     lastPost = System.currentTimeMillis();
                     publishProgress(dialog, done, total, 100);
                 }
             }
+            if (done==0 || (total>0 && done!=total)) return null;
             fos.flush();
             fos.close();
             fos = null;
@@ -295,15 +312,14 @@ public final class UpdateManager {
                 return null;
             }
             return tmp.renameTo(out) ? out : null;
-        } catch (Throwable t) {
-            LOG.w("更新包下载失败：" + url + " - " + t.getMessage());
+        } catch (IOException | RuntimeException t) {
+            LOG.w("更新包线路不可用");
             return null;
         } finally {
             closeQuietly(in);
             closeQuietly(fos);
-            if (response != null) {
-                response.close();
-            }
+            if (response != null) response.close();
+            if (tmp.exists()) tmp.delete();
         }
     }
 
