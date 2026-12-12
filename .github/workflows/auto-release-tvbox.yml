@@ -11,7 +11,7 @@ concurrency:
   group: tvbox-signed-release-main
   cancel-in-progress: false
 env:
-  SIGNER_SHA256: 9f0c9efe9be43766dd06aaa8601cf1e46ff5de01aef2033ec5855af1b68ecd14
+  SIGNER_SHA256: fd5cefd8d31d37adf094fb3c44e04da1ff1483530c32df7c4c2a1218318b50f8
 jobs:
   prepare:
     if: >-
@@ -109,7 +109,7 @@ jobs:
           jar --create --file "$tmp/check.jar" -C "$tmp" check.txt
           jarsigner -keystore "$tmp/release.p12" -storepass:env KS_PASS -keypass:env KEY_PASS "$tmp/check.jar" TVBoxOSC >/dev/null
           jarsigner -verify "$tmp/check.jar" >/dev/null
-          echo 'Official signer matches TVBox 1.4.0; the private key can sign. No APK was published.'
+          echo 'Official signer matches the pinned TVBox production certificate; the private key can sign. No APK was published.'
   signed-apk:
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
@@ -178,6 +178,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+          sparse-checkout: docs/releases
       - uses: actions/download-artifact@v4
         with:
           name: tvbox-official
@@ -196,6 +201,10 @@ jobs:
             exit 0
           fi
           sha256sum -c SHA256SUMS.txt
+          note_args=(--generate-notes)
+          if [[ -f "../docs/releases/$VERSION.md" ]]; then
+            note_args=(--notes-file "../docs/releases/$VERSION.md")
+          fi
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
-            --title "TVBox $VERSION" --generate-notes --latest \
+            --title "TVBox $VERSION" "${note_args[@]}" --latest \
             "TVBox-$VERSION-arm-release.apk" SHA256SUMS.txt update.json
