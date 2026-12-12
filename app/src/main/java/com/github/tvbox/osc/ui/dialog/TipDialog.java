@@ -2,7 +2,9 @@ package com.github.tvbox.osc.ui.dialog;
 
 import android.content.Context;
 import android.content.DialogInterface;
+import android.view.KeyEvent;
 import android.view.View;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -23,6 +25,27 @@ public class TipDialog extends BaseDialog {
         tipInfo.setText(tip);
         leftBtn.setText(left);
         rightBtn.setText(right);
+        ScrollView scroll = findViewById(R.id.tipScroll);
+        // The confirmation row is always reachable without scrolling through the notes.
+        rightBtn.requestFocus();
+        scroll.addOnLayoutChangeListener((view, leftEdge, top, rightEdge, bottom,
+                                          oldLeft, oldTop, oldRight, oldBottom) -> {
+            boolean overflow = scroll.canScrollVertically(1) || scroll.canScrollVertically(-1);
+            if (!overflow && scroll.hasFocus()) rightBtn.requestFocus();
+            scroll.setFocusable(overflow);
+        });
+        scroll.setOnKeyListener((view, code, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN
+                    || (code != KeyEvent.KEYCODE_DPAD_UP && code != KeyEvent.KEYCODE_DPAD_DOWN)) return false;
+            int direction = code == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1;
+            if (scroll.canScrollVertically(direction)) {
+                int step = Math.max(1, scroll.getHeight() / 3);
+                scroll.scrollBy(0, step * direction);
+            } else if (direction > 0) {
+                leftBtn.requestFocus();
+            }
+            return true;
+        });
         leftBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

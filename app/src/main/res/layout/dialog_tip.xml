@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:padding="@dimen/vs_12">
 
     <LinearLayout
         android:layout_width="@dimen/vs_440"
@@ -10,27 +10,36 @@
         android:layout_gravity="center"
         android:background="@drawable/shape_danmu_setting_bg"
         android:orientation="vertical"
-        android:padding="@dimen/vs_30">
+        android:padding="@dimen/vs_20">
 
 
-        <TextView
-            android:id="@+id/tipInfo"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:lineSpacingExtra="@dimen/ts_50"
-            android:lineSpacingMultiplier="0"
-            android:textAlignment="gravity"
-            android:textColor="@color/dialog_text_primary"
-            android:textSize="@dimen/ts_24"
-            tools:text="1111111111111111111111111111111111111111111111111111" />
+        <ScrollView
+            android:id="@+id/tipScroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:descendantFocusability="blocksDescendants"
+            android:fadeScrollbars="false"
+            android:focusable="true"
+            android:nextFocusDown="@id/leftBtn"
+            android:scrollbarStyle="insideInset"
+            android:scrollbars="vertical">
 
+            <TextView
+                android:id="@+id/tipInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="@dimen/vs_4"
+                android:lineSpacingMultiplier="1.1"
+                android:textColor="@color/dialog_text_primary"
+                android:textSize="@dimen/ts_24" />
+        </ScrollView>
 
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:layout_marginTop="@dimen/vs_30"
+            android:layout_marginTop="@dimen/vs_12"
             android:orientation="horizontal">
 
             <TextView
@@ -39,6 +48,8 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
                 android:layout_marginRight="@dimen/vs_5"
+                android:nextFocusUp="@id/tipScroll"
+                android:nextFocusRight="@id/rightBtn"
                 android:background="@drawable/button_danmu_setting"
                 android:focusable="true"
                 android:gravity="center"
@@ -53,6 +64,8 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
                 android:layout_marginLeft="@dimen/vs_5"
+                android:nextFocusUp="@id/tipScroll"
+                android:nextFocusLeft="@id/leftBtn"
                 android:background="@drawable/button_danmu_setting"
                 android:focusable="true"
                 android:gravity="center"
