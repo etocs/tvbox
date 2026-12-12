@@ -63,10 +63,18 @@ public final class WorkerRemoteController {
         final android.widget.ImageView qr = new android.widget.ImageView(activity);
         final LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(24,8,24,8);
+        final float dp=activity.getResources().getDisplayMetrics().density;
+        layout.setPadding((int)(24*dp),(int)(10*dp),(int)(24*dp),(int)(8*dp));
+        details.setTextSize(16);
+        details.setGravity(android.view.Gravity.CENTER);
+        qr.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         layout.addView(details);
-        layout.addView(qr,new LinearLayout.LayoutParams(-1,210));
-        details.setText("正在连接管理网页…");
+        layout.addView(qr,new LinearLayout.LayoutParams(-1,(int)(176*dp)));
+        final android.widget.TextView timer = new android.widget.TextView(activity);
+        timer.setGravity(android.view.Gravity.CENTER);
+        timer.setTextSize(14);
+        layout.addView(timer);
+        details.setText("正在联系远程管理服务…");
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("统一网页配对")
                 .setView(layout).setNegativeButton("取消",null).create();
         dialog.setOnDismissListener(d -> { if (active==session && !session.paired) stop(); });
@@ -84,12 +92,22 @@ public final class WorkerRemoteController {
                             +"\n配对码 5 分钟内有效，请勿转发。");
                     qr.setImageBitmap(com.github.tvbox.osc.ui.tv.QRCodeGen.generateBitmap(MANAGED+"/#"+code,256,256,2));
                     qr.setContentDescription("一次性电视配对二维码");
+                    MAIN.post(new Runnable() {
+                        @Override public void run() {
+                            if (!dialog.isShowing() || active!=session || session.paired) return;
+                            final long left=Math.max(0,(deadline-android.os.SystemClock.elapsedRealtime()+999)/1000);
+                            timer.setText(String.format(java.util.Locale.ROOT,
+                                    "配对码剩余 %d:%02d　·　仅供本人使用",left/60,left%60));
+                            if (left>0) MAIN.postDelayed(this,1000);
+                        }
+                    });
                 });
                 session.pool.scheduleWithFixedDelay(() -> {
                     if (!session.paired && android.os.SystemClock.elapsedRealtime()>=deadline) {
                         MAIN.post(() -> {
                             if (active==session) stop();
                             qr.setImageDrawable(null);
+                            timer.setText("");
                             details.setText("配对码已过期，请关闭后重新打开。");
                         });
                         return;
@@ -98,7 +116,9 @@ public final class WorkerRemoteController {
                     if (session.paired) MAIN.post(() -> {
                         if (!dialog.isShowing()) return;
                         qr.setImageDrawable(null);
-                        details.setText("已绑定。可以在浏览器管理这台电视。");
+                        qr.setVisibility(android.view.View.GONE);
+                        timer.setText("退出 TVBox 或电视重启后，需要重新配对。");
+                        details.setText("已绑定\n可在浏览器查看状态和刷新片源。\n"+MANAGED);
                         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText("返回");
                     });
                 },0,10,TimeUnit.SECONDS);
@@ -119,7 +139,11 @@ public final class WorkerRemoteController {
                     .setMessage(session.base.host() + "\n" + session.status
                             + "\n关闭 TVBox 进程后需要重新连接。")
                     .setPositiveButton("返回",null)
-                    .setNegativeButton("断开连接",(d,w)->stop()).show();
+                    .setNegativeButton("断开连接",(d,w) ->
+                            new AlertDialog.Builder(a).setTitle("断开远程管理？")
+                                    .setMessage(session.managed?"断开后，此浏览器将不能继续管理这台电视。":"断开当前连接。")
+                                    .setPositiveButton("断开",(confirm,button)->stop())
+                                    .setNegativeButton("取消",null).show()).show();
             return;
         }
         LinearLayout fields = new LinearLayout(a);

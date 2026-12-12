@@ -17,7 +17,9 @@ try {
     {method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
   const web=(path,data={},session='',origin=site)=>post('web/'+path,data,{Origin:origin,Cookie:session});
   const tv=(path,t,data={})=>post('device/'+path,data,{Authorization:'Bearer '+t});
-  assert.equal((await mf.dispatchFetch(site+'/')).status,200);
+  const landing=await mf.dispatchFetch(site+'/');
+  assert.equal(landing.status,200);
+  assert.match(await landing.text(), /连接这台电视/);
   assert.equal((await mf.dispatchFetch('https://unrelated.example/')).status,404);
   const browserScript=await mf.dispatchFetch(site+'/app.js').then(r=>r.text());
   assert.doesNotThrow(()=>new Function(browserScript));
@@ -34,7 +36,9 @@ try {
   assert.match(raw,/Secure; HttpOnly; SameSite=Strict/);
   const s1=raw.split(';')[0];
   const s2=(await web('pair',{code:c2})).headers.get('Set-Cookie').split(';')[0];
-  assert.equal((await web('status',{},s1).then(r=>r.json())).sources,8);
+  const pairedView=await web('status',{},s1).then(r=>r.json());
+  assert.equal(pairedView.sources,8);
+  assert.ok(pairedView.lastSeen>0);
   assert.equal((await web('status',{},s2).then(r=>r.json())).sources,0);
   assert.equal((await web('refresh',{},s2)).status,409);
   assert.equal((await web('refresh',{},s1,'https://unrelated.example')).status,403);
