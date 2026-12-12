@@ -633,6 +633,25 @@ public class ModelSettingFragment extends BaseLazyFragment {
                 dialog.show();
             }
         });
+        TextView playbackMode = findViewById(R.id.tvPlaybackNetworkMode);
+        playbackMode.setText(Hawk.get(HawkConfig.EXO_SMOOTH_PLAYBACK, false) ? "流畅优先" : "常规");
+        findViewById(R.id.llPlaybackNetworkMode).setOnClickListener(v ->
+                new com.github.tvbox.osc.ui.dialog.TipDialog(mActivity,
+                        "EXO 播放模式\n\n流畅优先：适合约 10 Mbps 或不稳定网络。"
+                                + "多档片源自动选择较稳的画质；单档片源无法降码率。\n\n"
+                                + "常规：按播放器原有策略选档。设置在重新打开视频后生效。",
+                        "流畅优先", "常规",
+                        new com.github.tvbox.osc.ui.dialog.TipDialog.OnListener() {
+                            @Override public void left() {
+                                Hawk.put(HawkConfig.EXO_SMOOTH_PLAYBACK, true);
+                                playbackMode.setText("流畅优先");
+                            }
+                            @Override public void right() {
+                                Hawk.put(HawkConfig.EXO_SMOOTH_PLAYBACK, false);
+                                playbackMode.setText("常规");
+                            }
+                            @Override public void cancel() { }
+                        }).show());
         findViewById(R.id.llRender).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

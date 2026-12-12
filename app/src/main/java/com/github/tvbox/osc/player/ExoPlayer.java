@@ -6,6 +6,8 @@ import android.util.Pair;
 
 import com.github.tvbox.osc.util.AudioTrackMemory;
 import com.github.tvbox.osc.util.LOG;
+import com.github.tvbox.osc.util.HawkConfig;
+import com.orhanobut.hawk.Hawk;
 import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.DefaultLoadControl;
 import com.google.android.exoplayer2.DefaultRenderersFactory;
@@ -19,6 +21,7 @@ import com.google.android.exoplayer2.source.TrackGroupArray;
 import com.google.android.exoplayer2.text.Cue;
 import com.google.android.exoplayer2.text.CueGroup;
 import com.google.android.exoplayer2.text.TextOutput;
+import com.google.android.exoplayer2.trackselection.AdaptiveTrackSelection;
 import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
 import com.google.android.exoplayer2.trackselection.MappingTrackSelector;
 import com.google.android.exoplayer2.util.MimeTypes;
@@ -44,15 +47,28 @@ public class ExoPlayer extends ExoMediaPlayer {
 
     public ExoPlayer(Context context) {
         super(context);
-        setLoadControl(new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                        DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                        DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                        DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
-                        DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
-                .build());
+        boolean smooth = Hawk.get(HawkConfig.EXO_SMOOTH_PLAYBACK, false);
+        DefaultLoadControl.Builder buffer = new DefaultLoadControl.Builder();
+        if (smooth) {
+            DefaultTrackSelector selector = new DefaultTrackSelector(context,
+                    new AdaptiveTrackSelection.Factory(
+                            StreamPlaybackProfile.UPGRADE_AFTER_MS,
+                            StreamPlaybackProfile.DOWNGRADE_BELOW_MS,
+                            StreamPlaybackProfile.RETAIN_AFTER_DROP_MS,
+                            StreamPlaybackProfile.BANDWIDTH_FRACTION));
+            selector.setParameters(selector.buildUponParameters()
+                    .setMaxVideoSize(StreamPlaybackProfile.MAX_WIDTH, StreamPlaybackProfile.MAX_HEIGHT)
+                    .setMaxVideoBitrate(StreamPlaybackProfile.MAX_VIDEO_BITRATE)
+                    // Continue playing single-variant sources rather than suppressing video.
+                    .setExceedVideoConstraintsIfNecessary(true));
+            setTrackSelector(selector);
+            buffer.setBufferDurationsMs(StreamPlaybackProfile.MIN_BUFFER_MS, StreamPlaybackProfile.MAX_BUFFER_MS,
+                            StreamPlaybackProfile.START_BUFFER_MS, StreamPlaybackProfile.RESUME_BUFFER_MS)
+                    .setTargetBufferBytes(StreamPlaybackProfile.BUFFER_BYTES)
+                    .setPrioritizeTimeOverSizeThresholds(false);
+        }
+        setLoadControl(buffer.build());
         setRenderersFactory(buildRenderersFactory(context));
-        LOG.i("echo-exo-low-memory-load-control");
         memory = AudioTrackMemory.getInstance(context);
     }
 
