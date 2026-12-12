@@ -10,6 +10,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.View;
@@ -110,6 +111,9 @@ public class HomeActivity extends BaseActivity {
     private final Handler mHandler = new Handler();
     private long mExitTime = 0;
     private boolean eventBusRegistered = false;
+    private boolean allowStartupBackup = true;
+    private SourceBean startupBackup;
+    private boolean bypassFreshConfigCache;
     private final Runnable mRunnable = new Runnable() {
         @SuppressLint("SetTextI18n")
         @Override
@@ -329,31 +333,31 @@ public class HomeActivity extends BaseActivity {
     }
 
 
-    private boolean skipNextUpdate = false;
-
     private void initViewModel() {
         sourceViewModel = new ViewModelProvider(this).get(SourceViewModel.class);
         sourceViewModel.sortResult.observe(this, new Observer<AbsSortXml>() {
             @Override
             public void onChanged(AbsSortXml absXml) {
-                if (skipNextUpdate) {
-                    skipNextUpdate = false;
-                    return;
-                }
                 if (!homeSortLoading && loadingSourceKey == null) {
                     return;
                 }
                 if (absXml != null && absXml.sourceKey != null && loadingSourceKey != null && !loadingSourceKey.equals(absXml.sourceKey)) {
                     return;
                 }
-                if (!homeSortLoading && !hasHomeContent(absXml)) {
-                    if (maybeRerollEmptyRandomHome()) return;
-                    if (switchToNextConfigAfterFailure()) return;
+                if (!homeSortLoading && !hasHomeContent(absXml)
+                        && tryStartupBackup()) return;
+                if (startupBackup != null) {
+                    if (hasHomeContent(absXml)) ApiConfig.get().setSourceBean(startupBackup);
+                    startupBackup = null;
+                }
+                if (!hasHomeContent(absXml)) {
+                    Toast.makeText(HomeActivity.this, "这个片源暂时未返回内容，可切换其他片源", Toast.LENGTH_SHORT).show();
                 }
                 if (homeSortLoading && !hasHomeContent(absXml) && maybeRerollEmptyRandomHome()) {
                     return;
                 }
                 SourceBean home = ApiConfig.get().getHomeSourceBean();
+                allowStartupBackup = false;
                 showSuccess();
                 clearHomePages();
                 List<MovieSort.SortData> newSortData;
@@ -373,7 +377,15 @@ public class HomeActivity extends BaseActivity {
                 previousHomeSource = null;
                 randomHomeActive = false;
                 randomHomeRetryCount = 0;
+                if (!useCacheConfig && hasHomeContent(absXml)) mHandler.postDelayed(() -> {
+                    if (!isActivityUnavailable()) warmSearchSpidersOnce();
+                }, 1500);
             }
+        });
+        sourceViewModel.recommendations.observe(this, videos -> {
+            if (videos != null && !fragments.isEmpty() && fragments.get(0) instanceof UserFragment
+                    && Hawk.get(HawkConfig.HOME_REC, HawkConfig.DEFAULT_HOME_REC) == 1)
+                ((UserFragment) fragments.get(0)).applySourceRecommendations(videos);
         });
     }
 
@@ -384,7 +396,6 @@ public class HomeActivity extends BaseActivity {
 
     private void initData() {
         if (dataInitOk && jarInitOk) {
-            maybeRandomizeHomeSourceOnce();
             loadHomeSort(false);
             if (hasPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
                 LOG.e("有");
@@ -394,8 +405,6 @@ public class HomeActivity extends BaseActivity {
             if (!useCacheConfig && Hawk.get(HawkConfig.DEFAULT_LOAD_LIVE, false)) {
                 jumpActivity(LivePlayActivity.class);
             }
-            //爬虫预热 仅首次加载
-            if(!useCacheConfig)warmSearchSpidersOnce();
             return;
         }
         tvNameAnimation();
@@ -442,7 +451,7 @@ public class HomeActivity extends BaseActivity {
             return;
         }
         recordCurrentConfigAttempt();
-        ApiConfig.get().loadConfig(useCacheConfig, new ApiConfig.LoadConfigCallback() {
+        ApiConfig.get().loadConfig(useCacheConfig, !bypassFreshConfigCache, new ApiConfig.LoadConfigCallback() {
             @Override
             public void notice(String msg) {
                 mHandler.post(new Runnable() {
@@ -506,6 +515,7 @@ public class HomeActivity extends BaseActivity {
     private boolean switchToNextConfigAfterFailure() {
         recordCurrentConfigAttempt();
         for (ConfigBean candidate : ConfigManager.getEnabledConfigs()) {
+            if (attemptedConfigIds.size() >= 3) break;
             if (candidate == null || candidate.id == null || candidate.id.isEmpty()
                     || attemptedConfigIds.contains(candidate.id)) {
                 continue;
@@ -551,6 +561,8 @@ public class HomeActivity extends BaseActivity {
                         public void left() {
                             dismissConfigErrorDialog();
                             attemptedConfigIds.clear();
+                            bypassFreshConfigCache = true;
+                            allowStartupBackup = true;
                             dataInitOk = false;
                             jarInitOk = false;
                             initData();
@@ -594,7 +606,8 @@ public class HomeActivity extends BaseActivity {
         }
         tvNameAnimation();
         if (home == null) {
-            loadingSourceKey = null;
+            // No configured source: the result still needs to unlock the settings page.
+            loadingSourceKey = "";
             if (!keepCurrentContent) showLoading();
             sourceViewModel.getSort(null);
             return;
@@ -892,6 +905,7 @@ public class HomeActivity extends BaseActivity {
     @Override
     protected void onDestroy() {
         dismissHomeDialogs();
+        if (sourceViewModel != null) sourceViewModel.cancelHomeLoad();
         mHandler.removeCallbacksAndMessages(null);
         com.github.tvbox.osc.server.RemoteAdminController.stop();
         if (isFinishing()) com.github.tvbox.osc.server.WorkerRemoteController.stop();
@@ -996,6 +1010,8 @@ public class HomeActivity extends BaseActivity {
         }
         dismissHomeDialogs();
         if (!restart) {
+            allowStartupBackup = false;
+            startupBackup = null;
             loadHomeSort(true);
             return;
         }
@@ -1011,32 +1027,28 @@ public class HomeActivity extends BaseActivity {
         return isFinishing() || (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.JELLY_BEAN_MR1 && isDestroyed());
     }
 
-    /**
-     * 每个进程只随机一次主页源：本次打开应用后第一次配置加载成功时，
-     * 从直连采集站里随机换一个主页源。配置切换/首页刷新事件不会再触发。
-     */
-    private static boolean sRandomHomePending = true;
+    /** Startup respects the saved site. Only try one known direct alternative if it fails. */
+    private boolean tryStartupBackup() {
+        if (!allowStartupBackup || startupBackup != null || randomHomeActive) return false;
+        allowStartupBackup = false;
+        for (SourceBean candidate : ApiConfig.get().getSwitchSourceBeanList()) {
+            if (candidate == null || TextUtils.isEmpty(candidate.getKey())
+                    || candidate.getKey().equals(loadingSourceKey)
+                    || (candidate.getType()!=0 && candidate.getType()!=1)
+                    || TextUtils.isEmpty(candidate.getApi())
+                    || (candidate.getName()!=null && candidate.getName().length()<=3 && candidate.getName().endsWith("搜"))) continue;
+            startupBackup = candidate;
+            loadingSourceKey = candidate.getKey();
+            sourceViewModel.getSort(loadingSourceKey);
+            return true;
+        }
+        return false;
+    }
 
-    /** 当前主页源来自随机选择；其首页内容为空时允许自动换下一个。 */
+    /** Explicit random-refresh only; normal startup keeps the selected source. */
     private boolean randomHomeActive = false;
     private int randomHomeRetryCount = 0;
-    private static final int RANDOM_HOME_MAX_RETRY = 5;
-
-    private void maybeRandomizeHomeSourceOnce() {
-        if (!sRandomHomePending) {
-            return;
-        }
-        sRandomHomePending = false;
-        SourceBean current = ApiConfig.get().getHomeSourceBean();
-        SourceBean random = ApiConfig.get().getRandomDirectSourceBean(current == null ? null : current.getKey());
-        if (random == null || current == null || random.getKey().equals(current.getKey())) {
-            return;
-        }
-        LOG.i("本次打开随机主页源：" + random.getName());
-        randomHomeActive = true;
-        randomHomeRetryCount = 0;
-        ApiConfig.get().setSourceBean(random);
-    }
+    private static final int RANDOM_HOME_MAX_RETRY = 2;
 
     /**
      * 随机选中的主页源首页内容为空（站点失效）时，自动换下一个随机直连站重试。
@@ -1106,7 +1118,6 @@ public class HomeActivity extends BaseActivity {
 
     private void refreshEmpty()
     {
-        skipNextUpdate=true;
         showSuccess();
         cancelHomeSortLoading();
         clearHomePages();
@@ -1116,6 +1127,9 @@ public class HomeActivity extends BaseActivity {
     }
 
     private void cancelHomeSortLoading() {
+        sourceViewModel.cancelHomeLoad();
+        startupBackup = null;
+        allowStartupBackup = false;
         homeSortLoading = false;
         loadingSourceKey = null;
         tvName.clearAnimation();

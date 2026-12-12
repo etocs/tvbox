@@ -327,7 +327,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
                     ArrayList<Movie.Video> hotMovies = loadHots(json);
                     if (hotMovies != null && hotMovies.size() > 0) {
                         doubanLoading = false;
-                        showVideos(hotMovies);
+                        if (homeSourceRec == null) showVideos(hotMovies);
                         return;
                     }
                 }
@@ -349,7 +349,7 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
                                 @Override
                                 public void run() {
                                     doubanLoading = false;
-                                    showVideos(loadHots(netJson));
+                                    if (homeSourceRec == null) showVideos(loadHots(netJson));
                                 }
                             });
                         }
@@ -407,6 +407,12 @@ public class UserFragment extends BaseLazyFragment implements View.OnClickListen
         }
         tvHotList.setSelectedPosition(0);
         tvHotList.setSelectedItemAtCentered(centered);
+    }
+
+    public void applySourceRecommendations(List<Movie.Video> videos) {
+        homeSourceRec = videos;
+        if (activeInstance != null && activeInstance.get() == this && tvHotList != null
+                && homeHotVodAdapter != null) showVideos(videos);
     }
 
     public static void updateHomeRecommendations(List<Movie.Video> videos) {
