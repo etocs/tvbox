@@ -10,7 +10,7 @@ final class OfficialRelease {
     static final String MANIFEST = GITHUB + "latest/download/update.json";
     static final String OWN_MANIFEST = "https://tvbox.2020109.xyz/update/latest.json";
     static final String MIRROR = "https://gh-proxy.org/";
-    static final String SIGNER = "9f0c9efe9be43766dd06aaa8601cf1e46ff5de01aef2033ec5855af1b68ecd14";
+    static final String SIGNER = "fd5cefd8d31d37adf094fb3c44e04da1ff1483530c32df7c4c2a1218318b50f8";
 
     static UpdateInfo parse(String value) {
         UpdateInfo info = UpdateInfo.parse(value);
