@@ -159,12 +159,10 @@ jobs:
           "$ANDROID_HOME/build-tools/33.0.2/apksigner" verify --verbose --print-certs "dist/$name" > "$RUNNER_TEMP/tvbox-apk-sig.txt" 2>&1
           grep -Fxq "Signer #1 certificate SHA-256 digest: $SIGNER_SHA256" "$RUNNER_TEMP/tvbox-apk-sig.txt"
           test "$(grep -c 'certificate SHA-256 digest:' "$RUNNER_TEMP/tvbox-apk-sig.txt")" = 1
-          cd dist
-          sha256sum "$name" > SHA256SUMS.txt
-          digest=$(cut -d' ' -f1 SHA256SUMS.txt)
-          jq -n --argjson code "$CODE" --arg version "$VERSION" --arg sha "$digest" \
-            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$name" \
-            '{versionCode:$code,versionName:$version,sha256:$sha,apk:[$url]}' > update.json
+          (cd dist && sha256sum "$name" > SHA256SUMS.txt)
+          digest=$(cut -d' ' -f1 dist/SHA256SUMS.txt)
+          python3 scripts/ci/update_manifest.py "$VERSION" "$CODE" "$digest" \
+            --notes-dir docs/releases > dist/update.json
       - uses: actions/upload-artifact@v4
         with:
           name: tvbox-official
