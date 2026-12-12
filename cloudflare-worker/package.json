@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "test": "node --test worker.test.mjs",
-    "test:runtime": "node runtime-smoke.mjs"
+    "test:runtime": "node runtime-smoke.mjs",
+    "test:managed": "node managed/runtime-smoke.mjs"
   },
   "devDependencies": {
     "miniflare": "4.20260730.0"

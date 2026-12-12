@@ -37,6 +37,81 @@ public final class WorkerRemoteController {
 
     private WorkerRemoteController() {}
 
+    private static final String MANAGED = "https://tvbox.2020109.xyz";
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+    private static String randomHex(int size) {
+        final byte[] data = new byte[size];
+        RANDOM.nextBytes(data);
+        StringBuilder hex = new StringBuilder(size * 2);
+        for (byte v : data) hex.append(Character.forDigit((v & 255) >>> 4,16))
+                .append(Character.forDigit(v & 15,16));
+        return hex.toString();
+    }
+
+    public static void showManaged(Activity activity) {
+        if (active != null) {
+            if (active.managed) show(activity);
+            else Toast.makeText(activity,"请先断开自建 Cloudflare 连接",Toast.LENGTH_LONG).show();
+            return;
+        }
+        final Session session = new Session(activity.getApplicationContext(),
+                HttpUrl.parse(MANAGED), randomHex(32), true);
+        final String code = randomHex(16);
+        final long deadline = android.os.SystemClock.elapsedRealtime() + 300000L;
+        active=session;
+        final android.widget.TextView details = new android.widget.TextView(activity);
+        final android.widget.ImageView qr = new android.widget.ImageView(activity);
+        final LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(24,8,24,8);
+        layout.addView(details);
+        layout.addView(qr,new LinearLayout.LayoutParams(-1,210));
+        details.setText("正在连接管理网页…");
+        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("统一网页配对")
+                .setView(layout).setNegativeButton("取消",null).create();
+        dialog.setOnDismissListener(d -> { if (active==session && !session.paired) stop(); });
+        dialog.show();
+        if (dialog.getWindow()!=null)
+            dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        session.pool.execute(() -> {
+            try {
+                JSONObject r=session.request("/v2/device/start",new JSONObject().put("code",code));
+                if (r==null || r.optInt("expiresIn")!=300) throw new IOException("Pairing unavailable");
+                if (active!=session) return;
+                MAIN.post(() -> {
+                    if (!dialog.isShowing() || active!=session) return;
+                    details.setText("打开 "+MANAGED+"，或扫码。\n"+code.replaceAll("(.{4})(?!$)","$1-")
+                            +"\n配对码 5 分钟内有效，请勿转发。");
+                    qr.setImageBitmap(com.github.tvbox.osc.ui.tv.QRCodeGen.generateBitmap(MANAGED+"/#"+code,256,256,2));
+                    qr.setContentDescription("一次性电视配对二维码");
+                });
+                session.pool.scheduleWithFixedDelay(() -> {
+                    if (!session.paired && android.os.SystemClock.elapsedRealtime()>=deadline) {
+                        MAIN.post(() -> {
+                            if (active==session) stop();
+                            qr.setImageDrawable(null);
+                            details.setText("配对码已过期，请关闭后重新打开。");
+                        });
+                        return;
+                    }
+                    session.poll();
+                    if (session.paired) MAIN.post(() -> {
+                        if (!dialog.isShowing()) return;
+                        qr.setImageDrawable(null);
+                        details.setText("已绑定。可以在浏览器管理这台电视。");
+                        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText("返回");
+                    });
+                },0,10,TimeUnit.SECONDS);
+            } catch (Exception e) {
+                MAIN.post(() -> { if (active==session) stop();
+                    if (dialog.isShowing()) details.setText("暂时无法连接管理网页，请稍后重试。");
+                });
+            }
+        });
+    }
+
+
+
     public static void show(Activity a) {
         Session session = active;
         if (session != null) {
@@ -73,7 +148,7 @@ public final class WorkerRemoteController {
                 Toast.makeText(a,"请输入 HTTPS 设备域名和正确格式的设备令牌",Toast.LENGTH_LONG).show();
                 return;
             }
-            Session newSession=new Session(a.getApplicationContext(),url,token);
+            Session newSession=new Session(a.getApplicationContext(),url,token,false);
             stop();
             active=newSession;
             newSession.pool.scheduleWithFixedDelay(newSession::poll,0,10,TimeUnit.SECONDS);
@@ -90,6 +165,15 @@ public final class WorkerRemoteController {
             Call service=old.current;
             if (service!=null) service.cancel();
             old.pool.shutdownNow();
+            if (old.managed) {
+                HTTP.newCall(new Request.Builder().url(old.base.resolve("/v2/device/unpair"))
+                        .header("Authorization","Bearer "+old.token)
+                        .post(RequestBody.create(JSON,"{}")).build())
+                        .enqueue(new okhttp3.Callback() {
+                            @Override public void onFailure(Call call, IOException e) { }
+                            @Override public void onResponse(Call call, Response response) { response.close(); }
+                        });
+            }
         }
     }
 
@@ -97,13 +181,15 @@ public final class WorkerRemoteController {
         final Context context;
         final HttpUrl base;
         final String token;
+        final boolean managed;
+        volatile boolean paired;
         final ScheduledExecutorService pool=Executors.newSingleThreadScheduledExecutor();
         volatile Call current;
         volatile String status="正在连接";
         String lastId;
 
-        Session(Context context,HttpUrl base,String token) {
-            this.context=context; this.base=base; this.token=token;
+        Session(Context context,HttpUrl base,String token,boolean managed) {
+            this.context=context; this.base=base; this.token=token; this.managed=managed;
         }
 
         JSONObject request(String path,JSONObject data) throws Exception {
@@ -116,6 +202,8 @@ public final class WorkerRemoteController {
             try (Response response=call.execute()) {
                 if (!response.isSuccessful() || response.body()==null) {
                     status=response.code()==401 ? "设备令牌未通过验证" : "连接失败（HTTP "+response.code()+"）";
+                    if (managed && response.code()==401 && path.equals("/v2/device/poll"))
+                        MAIN.post(() -> { if (active==this) stop(); });
                     return null;
                 }
                 okio.BufferedSource source=response.body().source();
@@ -132,9 +220,13 @@ public final class WorkerRemoteController {
                 JSONObject data=new JSONObject().put("version",BuildConfig.VERSION_NAME)
                         .put("enabled",AutoSourceManager.isDiscoveryEnabled(context))
                         .put("refreshing",state.isRefreshing()).put("sources",state.getUsableCount());
-                JSONObject response=request("/v1/device/poll",data);
+                JSONObject response=request(managed?"/v2/device/poll":"/v1/device/poll",data);
                 if (response==null || active!=this) return;
-                status="已连接";
+                if (managed) {
+                    paired=response.optBoolean("paired");
+                    status=paired?"已绑定":"等待网页配对";
+                    if (!paired) return;
+                } else status="已连接";
                 JSONObject command=response.optJSONObject("command");
                 if (command==null) return;
                 String id=command.optString("id","");
@@ -154,7 +246,7 @@ public final class WorkerRemoteController {
                     } finally { queued.countDown(); }
                 });
                 queued.await(2,TimeUnit.SECONDS);
-                request("/v1/device/ack",new JSONObject().put("id",id)
+                request(managed?"/v2/device/ack":"/v1/device/ack",new JSONObject().put("id",id)
                         .put("result",accepted.get()?"accepted":"rejected"));
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
