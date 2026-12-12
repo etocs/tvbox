@@ -7,3 +7,5 @@
 在此仓库的 Actions Secrets 存放 **1.4.2 起使用的固定正式密钥**（不要再另建一把）：`RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_PASSWORD`。别名固定为 `TVBoxOSC`。工作流验证证书指纹与固定值相同，不读取或打印秘密，不退回测试签名。
 
 可在 Actions 页面手动运行 **TVBox automatic signed release** 验证凭据；手动运行只签临时校验文件，不发布 APK。新版本只由完成检查的 `main` 推送触发。
+
+历史 1.4.0 工作流仅核对旧版提交与校验值，不会读取当前签名凭据、重新打包或重新发布旧版。正常发版继续用主分支上的自动正式签名工作流。

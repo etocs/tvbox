@@ -98,7 +98,7 @@ public class ApiConfig {
 
     private final SourceBean emptyHome = new SourceBean();
 
-    private final JarLoader jarLoader = new JarLoader();
+    private volatile JarLoader jarLoader = new JarLoader();
     private final JsLoader jsLoader = new JsLoader();
     private final IPyLoader pyLoader =  new pyLoader();
     private final Gson gson;
@@ -205,6 +205,7 @@ public class ApiConfig {
     }
 
     public void loadConfig(boolean useCache, boolean preferFreshCache, LoadConfigCallback callback, Activity activity) {
+        if (!callback.isCurrent()) return;
         String apiUrl = Hawk.get(HawkConfig.API_URL, "");
         if (apiUrl.isEmpty()) {
             callback.error("-1");
@@ -237,8 +238,8 @@ public class ApiConfig {
         fetchConfigAsync(apiUrl, configUrl, configKey, true, new ConfigFetchCallback() {
             @Override
             public void success(String json) {
+                if (!callback.isCurrent() || !apiUrl.equals(Hawk.get(HawkConfig.API_URL, ""))) return;
                 try {
-//                            LOG.longI("echo-ConfigJson", json);
                     if (switchApiCollectionIfNeeded(apiUrl, json)) {
                         if (!builtIn) FileUtils.saveCache(cache,json);
                         loadConfig(false, callback, activity);
@@ -256,6 +257,7 @@ public class ApiConfig {
 
             @Override
             public void error(String error) {
+                if (!callback.isCurrent() || !apiUrl.equals(Hawk.get(HawkConfig.API_URL, ""))) return;
                 if (cache.exists()) {
                     try {
                         String json = readConfigFile(cache);
@@ -365,11 +367,22 @@ public class ApiConfig {
         Hawk.put(getLiveGroupIndexKey(), index);
     }
 
-    private static final int LOAD_JAR_MAX_RETRY = 1;
     private static final long STARTUP_JAR_NETWORK_BUDGET_MS = 12000;
 
     public void loadJar(boolean useCache, String spider, LoadConfigCallback callback) {
-        loadJar(useCache, spider, callback, 0, android.os.SystemClock.elapsedRealtime() + STARTUP_JAR_NETWORK_BUDGET_MS);
+        if (!callback.isCurrent()) return;
+        StartupJar request = new StartupJar(spider, android.os.SystemClock.elapsedRealtime() + STARTUP_JAR_NETWORK_BUDGET_MS);
+        File cache = new File(App.getInstance().getFilesDir(), "csp/" + MD5.string2MD5(request.url) + ".jar");
+        boolean fresh = Boolean.parseBoolean(jarCache) && cache.isFile() && !FileUtils.isWeekAgo(cache);
+        if (cache.isFile() && request.tryCache(useCache, fresh, false)) {
+            loadJarAsync(cache, request, success -> {
+                if (!callback.isCurrent()) return;
+                if (success) callback.success();
+                else fetchStartupJar(request, cache, callback);
+            });
+        } else {
+            fetchStartupJar(request, cache, callback);
+        }
     }
 
     private interface JarLoadCallback {
@@ -448,13 +461,14 @@ public class ApiConfig {
         });
     }
 
-    private void loadJarAsync(File file, JarLoadCallback callback) {
+    private void loadJarAsync(File file, StartupJar request, JarLoadCallback callback) {
+        final JarLoader owner = jarLoader;
         jarLoadExecutor.execute(new Runnable() {
             @Override
             public void run() {
                 boolean success = false;
                 try {
-                    success = file != null && file.exists() && jarLoader.load(file.getAbsolutePath());
+                    success = request.matches(file) && owner == jarLoader && owner.load(file.getAbsolutePath());
                 } catch (Throwable th) {
                     LOG.e("echo---jar Loader threw exception: " + th.getMessage());
                 }
@@ -462,22 +476,19 @@ public class ApiConfig {
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        callback.complete(result);
+                        if (owner == jarLoader) callback.complete(result);
                     }
                 });
             }
         });
     }
 
-    /** 依次尝试主地址与镜像地址下载 jar；全部失败后把结果交回上层（走原有缓存/重试逻辑）。 */
-    private void downloadJarWithMirrors(final String url, final List<String> mirrors, final boolean isJarInImg,
-                                        final File cache, final long deadline, final JarDownloadCallback callback) {
-        downloadMirrorAttempt(url, mirrors, 0, isJarInImg, cache, deadline, callback);
-    }
-
+    /** Try the primary URL and then mirrors, sharing a single deadline. */
     private void downloadMirrorAttempt(final String url, final List<String> mirrors, final int index,
-                                       final boolean isJarInImg, final File cache, final long deadline,
-                                       final JarDownloadCallback callback) {
+                                       final boolean isJarInImg, final File cache, final StartupJar request,
+                                       final LoadConfigCallback caller, final JarDownloadCallback callback) {
+        if (!caller.isCurrent()) return;
+        long deadline = request.deadline;
         if (android.os.SystemClock.elapsedRealtime() >= deadline) {
             callback.complete(null, "下载超时");
             return;
@@ -486,7 +497,7 @@ public class ApiConfig {
         if (index > 0) {
             LOG.i("echo-load jar mirror:" + attempt);
         }
-        downloadJarAsync(attempt, isJarInImg, cache, deadline, new JarDownloadCallback() {
+        downloadJarAsync(attempt, isJarInImg, cache, request, new JarDownloadCallback() {
             @Override
             public void complete(File file, String error) {
                 if (file != null && file.exists()) {
@@ -494,7 +505,7 @@ public class ApiConfig {
                     return;
                 }
                 if (index < mirrors.size()) {
-                    downloadMirrorAttempt(url, mirrors, index + 1, isJarInImg, cache, deadline, callback);
+                    downloadMirrorAttempt(url, mirrors, index + 1, isJarInImg, cache, request, caller, callback);
                     return;
                 }
                 callback.complete(file, error);
@@ -502,10 +513,13 @@ public class ApiConfig {
         });
     }
 
-    private void downloadJarAsync(String url, boolean isJarInImg, File cache, long deadline, JarDownloadCallback callback) {
+    private void downloadJarAsync(String url, boolean isJarInImg, File cache, StartupJar startup, JarDownloadCallback callback) {
+        final JarLoader owner = jarLoader;
+        long deadline = startup.deadline;
         jarLoadExecutor.execute(new Runnable() {
             @Override
             public void run() {
+                if (owner != jarLoader) return;
                 File result = null;
                 String error = "";
                 okhttp3.Response response = null;
@@ -533,7 +547,6 @@ public class ApiConfig {
                         error = "empty body";
                     } else if (isJarInImg) {
                         String respData = response.body().string();
-                        LOG.i("echo---jar Response: " + respData);
                         byte[] imgJar = getImgJar(respData);
                         if (imgJar == null || imgJar.length == 0) {
                             error = "empty img jar";
@@ -543,7 +556,7 @@ public class ApiConfig {
                             outputStream.flush();
                             closeQuietly(outputStream);
                             outputStream = null;
-                            result = replaceCache(temp, cache);
+                            result = replaceCache(temp, cache, owner, startup);
                         }
                     } else {
                         inputStream = response.body().byteStream();
@@ -556,7 +569,7 @@ public class ApiConfig {
                         outputStream.flush();
                         closeQuietly(outputStream);
                         outputStream = null;
-                        result = replaceCache(temp, cache);
+                        result = replaceCache(temp, cache, owner, startup);
                     }
                 } catch (Throwable th) {
                     error = th.getMessage();
@@ -571,14 +584,16 @@ public class ApiConfig {
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        callback.complete(finalResult, finalError);
+                        if (owner == jarLoader) callback.complete(finalResult, finalError);
                     }
                 });
             }
         });
     }
 
-    private File replaceCache(File temp, File cache) throws IOException {
+    private File replaceCache(File temp, File cache, JarLoader owner, StartupJar request) throws IOException {
+        if (!request.matches(temp)) throw new IOException("JAR 文件校验失败");
+        if (owner != jarLoader) throw new IOException("配置已切换");
         if (cache.exists() && !cache.delete()) {
             LOG.i("echo---delete old jar cache failed:" + cache.getAbsolutePath());
         }
@@ -596,112 +611,21 @@ public class ApiConfig {
         }
     }
 
-    private void loadJar(boolean useCache, String spider, LoadConfigCallback callback, int retryCount, long deadline) {
-        String[] urls = spider.split(";md5;");
-        String jarUrl = urls[0];
-        String md5 = urls.length > 1 ? urls[1].trim() : "";
-        File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/csp/"+MD5.string2MD5(jarUrl)+".jar");
-
-        if (!md5.isEmpty() || useCache) {
-            if (cache.exists() && (useCache || MD5.getFileMd5(cache).equalsIgnoreCase(md5))) {
-                if (cache.exists()) {
-                    loadJarAsync(cache, new JarLoadCallback() {
-                        @Override
-                        public void complete(boolean success) {
-                            if (success) {
-                                callback.success();
-                            } else {
-                                callback.error("md5缓存失效");
-                            }
-                        }
-                    });
-                    return;
-                }
-                if (jarLoader.load(cache.getAbsolutePath())) {
-                    callback.success();
-                } else {
-                    callback.error("md5缓存失效");
-                }
-                return;
-            }
-        }else {
-            if (Boolean.parseBoolean(jarCache) && cache.exists() && !FileUtils.isWeekAgo(cache)) {
-                LOG.i("echo-load jar jarCache:"+jarUrl);
-                if (cache.exists()) {
-                    loadJarAsync(cache, new JarLoadCallback() {
-                        @Override
-                        public void complete(boolean success) {
-                            if (success) {
-                                callback.success();
-                            } else {
-                                loadJar(false, spider, callback, retryCount, deadline);
-                            }
-                        }
-                    });
-                    return;
-                }
-                if (jarLoader.load(cache.getAbsolutePath())) {
-                    callback.success();
-                    return;
-                }
-            }
-        }
-
-        boolean isJarInImg = jarUrl.startsWith("img+");
-        jarUrl = jarUrl.replace("img+", "");
-        LOG.i("echo-load jar start:"+jarUrl);
-        final String requestUrl = jarUrl;
-        // GitHub raw 在部分网络环境不可达：主地址失败时依次尝试 jsDelivr / gitmirror 镜像
-        final List<String> jarMirrors = SourceFinder.mirrorsFor(requestUrl);
-        downloadJarWithMirrors(requestUrl, jarMirrors, isJarInImg, cache, deadline, new JarDownloadCallback() {
-            private boolean retryLoad(String reason) {
-                if (retryCount >= LOAD_JAR_MAX_RETRY || android.os.SystemClock.elapsedRealtime() >= deadline) return false;
-                if (cache.exists() && !cache.delete()) {
-                    LOG.i("echo---delete bad jar cache failed:" + cache.getAbsolutePath());
-                }
-                LOG.i("echo---retry load jar reason:" + reason + " url:" + requestUrl + " retry:" + (retryCount + 1));
-                loadJar(false, spider, callback, retryCount+1, deadline);
-                return true;
-            }
-
-            @Override
-            public void complete(File file, String error) {
-                if (file != null && file.exists()) {
-                    loadJarAsync(file, new JarLoadCallback() {
-                        @Override
-                        public void complete(boolean success) {
-                            if (success) {
-                                LOG.i("echo---load-jar-success");
-                                callback.success();
-                            } else {
-                                LOG.e("echo---jar Loader returned false");
-                                if (retryLoad("loader_false")) return;
-                                callback.error("JAR加载失败");
-                            }
-                        }
-                    });
-                    return;
-                }
-                if (!TextUtils.isEmpty(error)) {
-                    LOG.i("echo---jar Request failed: " + error);
-                }
-                if (cache.exists()) {
-                    loadJarAsync(cache, new JarLoadCallback() {
-                        @Override
-                        public void complete(boolean success) {
-                            if (success) {
-                                callback.success();
-                            } else {
-                                if (retryLoad("request_error")) return;
-                                callback.error("网络错误");
-                            }
-                        }
-                    });
-                    return;
-                }
-                if (retryLoad("request_error")) return;
-                callback.error("网络错误");
-            }
+    private void fetchStartupJar(StartupJar request, File cache, LoadConfigCallback callback) {
+        boolean image = request.url.startsWith("img+");
+        String url = image ? request.url.substring(4) : request.url;
+        downloadMirrorAttempt(url, SourceFinder.mirrorsFor(url), 0, image, cache, request, callback, (file, error) -> {
+            if (!callback.isCurrent()) return;
+            JarLoadCallback finish = success -> {
+                if (!callback.isCurrent()) return;
+                if (success) callback.success();
+                else if (request.retry(android.os.SystemClock.elapsedRealtime())) {
+                    fetchStartupJar(request, cache, callback);
+                } else callback.error(file == null ? "网络错误" : "JAR加载失败");
+            };
+            if (file != null) loadJarAsync(file, request, finish);
+            else if (cache.isFile() && request.tryCache(false, false, true)) loadJarAsync(cache, request, finish);
+            else finish.complete(false);
         });
     }
 
@@ -790,6 +714,7 @@ public class ApiConfig {
 
     private void resetConfigData() {
         clearSpiderCache();
+        mHomeSource = null;
         currentPlaySourceKey = "";
         sourceBeanList.clear();
         liveChannelGroupList.clear();
@@ -1766,6 +1691,8 @@ public class ApiConfig {
     }
 
     public interface LoadConfigCallback {
+        default boolean isCurrent() { return true; }
+
         void success();
 
         void error(String msg);
@@ -1942,9 +1869,11 @@ public class ApiConfig {
         }
     }
 
-    public void clearJarLoader()
-    {
-        jarLoader.clear();
+    public void clearJarLoader() {
+        // In-flight dex initialization may complete after a config switch. Retire that whole loader.
+        JarLoader previous = jarLoader;
+        jarLoader = new JarLoader();
+        previous.clear();
     }
 
     private void addSuperParse()
@@ -1958,7 +1887,7 @@ public class ApiConfig {
     }
 
     public void clearLoader(){
-        jarLoader.clear();
+        clearJarLoader();
         pyLoader.clear();
         jsLoader.clear();
         synchronized (warmedSearchSpiderKeys) {

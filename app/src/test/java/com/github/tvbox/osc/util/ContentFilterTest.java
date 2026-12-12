@@ -51,6 +51,16 @@ public class ContentFilterTest {
         assertFalse(ContentFilter.blockTitle("午夜新闻"));
     }
 
+    @Test public void handlesTraditionalChineseWithoutBlockingNormalAdultEducation() {
+        assertTrue(ContentFilter.blockCategory("電影 / 成人頻道"));
+        assertTrue(ContentFilter.blockRoute("擦邊直播","https://media.example/watch/one"));
+        assertTrue(ContentFilter.blockUrl("https://media.example/成人視頻/one"));
+        assertTrue(ContentFilter.blockTitle("三級片"));
+        assertFalse(ContentFilter.blockTitle("成人職業教育"));
+        assertFalse(ContentFilter.blockTitle("成人影視調查"));
+        assertFalse(ContentFilter.blockTitle("反軟色情教育"));
+    }
+
     @Test public void keepsNormalCategoriesAndDropsOnlyMatchingLabels() {
         MovieSort.SortData news=new MovieSort.SortData("news","新闻");
         MovieSort.SortData unsafe=new MovieSort.SortData("x","情色");

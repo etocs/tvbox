@@ -51,6 +51,7 @@ import com.github.tvbox.osc.util.HistoryHelper;
 import com.github.tvbox.osc.util.LOG;
 import com.github.tvbox.osc.util.OkGoHelper;
 import com.github.tvbox.osc.util.PlayerHelper;
+import com.github.tvbox.osc.viewmodel.HomeDiagnostics;
 import com.github.tvbox.osc.viewmodel.SourceViewModel;
 import com.lzy.okgo.OkGo;
 import com.lzy.okgo.callback.FileCallback;
@@ -281,6 +282,13 @@ public class ModelSettingFragment extends BaseLazyFragment {
                 ((BaseActivity) requireActivity()).changeWallpaper(true);
             }
         });
+        findViewById(R.id.llSourceDiagnostics).setOnClickListener(v ->
+                new androidx.appcompat.app.AlertDialog.Builder(mActivity)
+                        .setTitle("片源诊断")
+                        .setMessage(HomeDiagnostics.describe())
+                        .setNegativeButton("切换片源", (dialog, which) -> findViewById(R.id.llHomeApi).performClick())
+                        .setNeutralButton("清空记录", (dialog, which) -> HomeDiagnostics.clear())
+                        .setPositiveButton("关闭", null).show());
         findViewById(R.id.llHomeApi).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
