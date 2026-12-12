@@ -90,6 +90,12 @@ public abstract class BaseActivity extends AppCompatActivity implements CustomAd
         }
     }
 
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        com.github.tvbox.osc.update.UpdateManager.onActivityResult(this, requestCode, resultCode);
+    }
+
     public void hideSysBar() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
             int uiOptions = getWindow().getDecorView().getSystemUiVisibility();
