@@ -104,6 +104,8 @@ public class ApiConfig {
     private final Gson gson;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService configLoadExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService spiderWarmExecutor = Executors.newSingleThreadExecutor();
+    private static final long STARTUP_CONFIG_FRESH_MS = 6L * 60 * 60 * 1000;
     private final ExecutorService jarLoadExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService danmuSearchExecutor = Executors.newSingleThreadExecutor();
     private final Set<String> warmedSearchSpiderKeys = new HashSet<>();
@@ -199,6 +201,10 @@ public class ApiConfig {
         return configUrl;
     }
     public void loadConfig(boolean useCache, LoadConfigCallback callback, Activity activity) {
+        loadConfig(useCache, false, callback, activity);
+    }
+
+    public void loadConfig(boolean useCache, boolean preferFreshCache, LoadConfigCallback callback, Activity activity) {
         String apiUrl = Hawk.get(HawkConfig.API_URL, "");
         if (apiUrl.isEmpty()) {
             callback.error("-1");
@@ -207,7 +213,9 @@ public class ApiConfig {
         // 内置和本地合并源本身就在设备上，不再额外写一份缓存
         boolean builtIn = apiUrl.startsWith("assets://") || LocalSourceStore.isLocal(apiUrl);
         File cache = new File(App.getInstance().getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl));
-        if (!builtIn && useCache && cache.exists()) {
+        long cacheAge = System.currentTimeMillis() - cache.lastModified();
+        if (!builtIn && cache.isFile() && (useCache
+                || (preferFreshCache && cacheAge >= 0 && cacheAge < STARTUP_CONFIG_FRESH_MS))) {
             try {
                 String json = readConfigFile(cache);
                 if (switchApiCollectionIfNeeded(apiUrl, json)) {
@@ -226,7 +234,7 @@ public class ApiConfig {
 
         final String configKey = TempKey;
 
-        fetchConfigAsync(apiUrl, configUrl, configKey, new ConfigFetchCallback() {
+        fetchConfigAsync(apiUrl, configUrl, configKey, true, new ConfigFetchCallback() {
             @Override
             public void success(String json) {
                 try {
@@ -294,7 +302,7 @@ public class ApiConfig {
                 th.printStackTrace();
             }
         }
-        fetchConfigAsync(liveApiUrl, liveApiConfigUrl, liveConfigKey, new ConfigFetchCallback() {
+        fetchConfigAsync(liveApiUrl, liveApiConfigUrl, liveConfigKey, false, new ConfigFetchCallback() {
             @Override
             public void success(String json) {
                 try {
@@ -358,9 +366,10 @@ public class ApiConfig {
     }
 
     private static final int LOAD_JAR_MAX_RETRY = 1;
+    private static final long STARTUP_JAR_NETWORK_BUDGET_MS = 12000;
 
     public void loadJar(boolean useCache, String spider, LoadConfigCallback callback) {
-        loadJar(useCache, spider, callback, 0);
+        loadJar(useCache, spider, callback, 0, android.os.SystemClock.elapsedRealtime() + STARTUP_JAR_NETWORK_BUDGET_MS);
     }
 
     private interface JarLoadCallback {
@@ -377,7 +386,7 @@ public class ApiConfig {
         void error(String error);
     }
 
-    private void fetchConfigAsync(final String apiUrl, final String requestUrl, final String configKey, final ConfigFetchCallback callback) {
+    private void fetchConfigAsync(final String apiUrl, final String requestUrl, final String configKey, final boolean startupBudget, final ConfigFetchCallback callback) {
         configLoadExecutor.execute(new Runnable() {
             @Override
             public void run() {
@@ -401,6 +410,9 @@ public class ApiConfig {
                                 .build();
                         okhttp3.OkHttpClient client = OkGoHelper.getDefaultClient();
                         if (client == null) client = com.github.catvod.net.OkHttp.client();
+                        if (startupBudget) client = client.newBuilder()
+                                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                                .callTimeout(9, java.util.concurrent.TimeUnit.SECONDS).build();
                         response = client.newCall(request).execute();
                         if (!response.isSuccessful()) {
                             error = "HTTP " + response.code();
@@ -459,18 +471,22 @@ public class ApiConfig {
 
     /** 依次尝试主地址与镜像地址下载 jar；全部失败后把结果交回上层（走原有缓存/重试逻辑）。 */
     private void downloadJarWithMirrors(final String url, final List<String> mirrors, final boolean isJarInImg,
-                                        final File cache, final JarDownloadCallback callback) {
-        downloadMirrorAttempt(url, mirrors, 0, isJarInImg, cache, callback);
+                                        final File cache, final long deadline, final JarDownloadCallback callback) {
+        downloadMirrorAttempt(url, mirrors, 0, isJarInImg, cache, deadline, callback);
     }
 
     private void downloadMirrorAttempt(final String url, final List<String> mirrors, final int index,
-                                       final boolean isJarInImg, final File cache,
+                                       final boolean isJarInImg, final File cache, final long deadline,
                                        final JarDownloadCallback callback) {
+        if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+            callback.complete(null, "下载超时");
+            return;
+        }
         final String attempt = index == 0 ? url : mirrors.get(index - 1);
         if (index > 0) {
             LOG.i("echo-load jar mirror:" + attempt);
         }
-        downloadJarAsync(attempt, isJarInImg, cache, new JarDownloadCallback() {
+        downloadJarAsync(attempt, isJarInImg, cache, deadline, new JarDownloadCallback() {
             @Override
             public void complete(File file, String error) {
                 if (file != null && file.exists()) {
@@ -478,7 +494,7 @@ public class ApiConfig {
                     return;
                 }
                 if (index < mirrors.size()) {
-                    downloadMirrorAttempt(url, mirrors, index + 1, isJarInImg, cache, callback);
+                    downloadMirrorAttempt(url, mirrors, index + 1, isJarInImg, cache, deadline, callback);
                     return;
                 }
                 callback.complete(file, error);
@@ -486,7 +502,7 @@ public class ApiConfig {
         });
     }
 
-    private void downloadJarAsync(String url, boolean isJarInImg, File cache, JarDownloadCallback callback) {
+    private void downloadJarAsync(String url, boolean isJarInImg, File cache, long deadline, JarDownloadCallback callback) {
         jarLoadExecutor.execute(new Runnable() {
             @Override
             public void run() {
@@ -506,7 +522,11 @@ public class ApiConfig {
                             .build();
                     okhttp3.OkHttpClient client = OkGoHelper.getDefaultClient();
                     if (client == null) client = com.github.catvod.net.OkHttp.client();
-                    response = client.newCall(request).execute();
+                    long remaining = deadline - android.os.SystemClock.elapsedRealtime();
+                    if (remaining <= 0) throw new java.io.InterruptedIOException("startup JAR budget expired");
+                    response = client.newBuilder().connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                            .callTimeout(Math.min(remaining, 6000), java.util.concurrent.TimeUnit.MILLISECONDS)
+                            .build().newCall(request).execute();
                     if (!response.isSuccessful()) {
                         error = "HTTP " + response.code();
                     } else if (response.body() == null) {
@@ -576,7 +596,7 @@ public class ApiConfig {
         }
     }
 
-    private void loadJar(boolean useCache, String spider, LoadConfigCallback callback, int retryCount) {
+    private void loadJar(boolean useCache, String spider, LoadConfigCallback callback, int retryCount, long deadline) {
         String[] urls = spider.split(";md5;");
         String jarUrl = urls[0];
         String md5 = urls.length > 1 ? urls[1].trim() : "";
@@ -614,7 +634,7 @@ public class ApiConfig {
                             if (success) {
                                 callback.success();
                             } else {
-                                loadJar(false, spider, callback, retryCount);
+                                loadJar(false, spider, callback, retryCount, deadline);
                             }
                         }
                     });
@@ -633,14 +653,14 @@ public class ApiConfig {
         final String requestUrl = jarUrl;
         // GitHub raw 在部分网络环境不可达：主地址失败时依次尝试 jsDelivr / gitmirror 镜像
         final List<String> jarMirrors = SourceFinder.mirrorsFor(requestUrl);
-        downloadJarWithMirrors(requestUrl, jarMirrors, isJarInImg, cache, new JarDownloadCallback() {
+        downloadJarWithMirrors(requestUrl, jarMirrors, isJarInImg, cache, deadline, new JarDownloadCallback() {
             private boolean retryLoad(String reason) {
-                if (retryCount >= LOAD_JAR_MAX_RETRY) return false;
+                if (retryCount >= LOAD_JAR_MAX_RETRY || android.os.SystemClock.elapsedRealtime() >= deadline) return false;
                 if (cache.exists() && !cache.delete()) {
                     LOG.i("echo---delete bad jar cache failed:" + cache.getAbsolutePath());
                 }
                 LOG.i("echo---retry load jar reason:" + reason + " url:" + requestUrl + " retry:" + (retryCount + 1));
-                loadJar(false, spider, callback, retryCount+1);
+                loadJar(false, spider, callback, retryCount+1, deadline);
                 return true;
             }
 
@@ -1540,7 +1560,7 @@ public class ApiConfig {
             String spiderApiKey = source.getJar() + "|" + source.getApi();
             if (!spiderApis.add(spiderApiKey)) sharedSpiderApis.add(spiderApiKey);
         }
-        configLoadExecutor.execute(new Runnable() {
+        spiderWarmExecutor.execute(new Runnable() {
             @Override
             public void run() {
                 LOG.i("echo-warm-spider start");
