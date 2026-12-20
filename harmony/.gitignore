@@ -1,0 +1,9 @@
+*.hap
+*.app
+*.p7b
+*.p12
+*.cer
+*.keystore
+local.properties
+.build/
+oh_modules/
