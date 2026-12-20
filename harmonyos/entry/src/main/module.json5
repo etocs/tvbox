@@ -1,0 +1,20 @@
+{
+  "module": {
+    "name": "entry",
+    "type": "entry",
+    "description": "TVBox HarmonyOS native entry",
+    "mainElement": "EntryAbility",
+    "deviceTypes": ["phone", "tablet", "tv"],
+    "abilities": [{
+      "name": "EntryAbility",
+      "srcEntry": "./ets/entryability/EntryAbility.ets",
+      "description": "TVBox main ability",
+      "label": "TVBox",
+      "exported": true,
+      "skills": [{
+        "entities": ["entity.system.home"],
+        "actions": ["action.system.home"]
+      }]
+    }]
+  }
+}
