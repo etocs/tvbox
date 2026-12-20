@@ -1,0 +1,10 @@
+{
+  "apiType": "stageMode",
+  "buildOption": {
+    "strictMode": {
+      "caseSensitivityCheck": true,
+      "useNormalizedOHMUrl": true
+    }
+  },
+  "targets": [{ "name": "default" }]
+}
