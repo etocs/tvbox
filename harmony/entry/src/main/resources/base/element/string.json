@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "app_name", "value": "TVBox 鸿蒙版" },
+    { "name": "module_desc", "value": "TVBox HarmonyOS 原生入口" },
+    { "name": "entry_desc", "value": "媒体源与播放管理" }
+  ]
+}
